@@ -1,191 +1,130 @@
 `timescale 1ns / 1ps
 
-// Прототип SoC на VexRiscv (Arty A7-35T, 100 МГц): ядро + 32 КБ BRAM + UART
-// + светодиоды. Задача прототипа — честно сравнить ядро с PicoRV32 на той же
-// частоте и тех же программах, прежде чем переносить DDR3 и периферию.
+// Верх для платы Arty A7-35T: тактирование и сброс DDR3, MIG и vex_soc
+// (VexRiscv + BRAM + DDR3-арбитр/DMA + Ethernet + UART). Вся логика SoC — в
+// vex_soc.v, чтобы тот же модуль проверялся в sim/tb_soc.v с моделью MIG.
 //
-// VexRiscv (third_party/vexriscv/VexRiscv.v — вариант «standard» из LiteX):
-// RV32IM, 5-стадийный конвейер, I-кэш и D-кэш по 4 КБ (строка 32 байта,
-// D-кэш write-through), шины Wishbone: iBus — только чтение, бёрсты по 8
-// слов; dBus — чтение строк бёрстами + одиночные записи и некэшируемые
-// обращения. Некэшируемая (IO) область ядра — адреса с битом 31 = 1.
-//
-// Карта адресов:
-//   0x0000_0000  BRAM 32 КБ: 0x0000 загрузчик, 0x0100.. программа, стек сверху
-//   0x8000_0000  GPIO -> led[3:0]
-//   0x8000_0004  UART делитель   } simpleuart, как в arty35t-picorv32
-//   0x8000_0008  UART данные     }
-//   0x8000_000C  счётчик тактов (32 бит, только чтение) — у этого варианта
-//                ядра CSR cycle/mcycle читаются как 0
-//
-// BRAM двухпортовая: порт A — iBus, порт B — dBus, поэтому выборка
-// инструкций и данные не мешают друг другу. Ответ Wishbone — классический,
-// ACK через такт после STB (2 такта на слово бёрста); это влияет только на
-// промахи кэшей.
+// Имена u_ddr3_mmcm / u_ddr3_bufg_* используются в constraints (generated
+// clocks) — не переименовывать.
 module vex_top #(
     parameter FIRMWARE_FILE = "firmware.hex"
 ) (
-    input  wire       CLK100MHZ,
-    input  wire       ck_rst,        // кнопка RESET платы, активна в 0
-    output wire [3:0] led,
-    output wire       uart_rxd_out,  // TX FPGA -> USB-UART
-    input  wire       uart_txd_in    // RX FPGA <- USB-UART
+    input  wire        CLK100MHZ,
+    input  wire        ck_rst,        // кнопка RESET, активна в 0
+    output wire [3:0]  led,
+    output wire        uart_rxd_out,  // TX FPGA -> USB-UART
+    input  wire        uart_txd_in,   // RX FPGA <- USB-UART
+
+    output wire        eth_ref_clk,
+    output wire        eth_rstn,
+    input  wire        eth_rx_clk,
+    input  wire        eth_rx_dv,
+    input  wire [3:0]  eth_rxd,
+    input  wire        eth_tx_clk,
+    output wire        eth_tx_en,
+    output wire [3:0]  eth_txd,
+    output wire        eth_mdc,
+    output wire        eth_mdio,
+
+    inout  wire [15:0] ddr3_dq,
+    inout  wire [1:0]  ddr3_dqs_n,
+    inout  wire [1:0]  ddr3_dqs_p,
+    output wire [13:0] ddr3_addr,
+    output wire [2:0]  ddr3_ba,
+    output wire        ddr3_ras_n,
+    output wire        ddr3_cas_n,
+    output wire        ddr3_we_n,
+    output wire        ddr3_reset_n,
+    output wire [0:0]  ddr3_ck_p,
+    output wire [0:0]  ddr3_ck_n,
+    output wire [0:0]  ddr3_cke,
+    output wire [0:0]  ddr3_cs_n,
+    output wire [1:0]  ddr3_dm,
+    output wire [0:0]  ddr3_odt
 );
-    localparam integer MEM_WORDS = 8192;
-    localparam integer AW = 13;
-
-    wire clk = CLK100MHZ;
-
-    // сброс: после конфигурации и по кнопке
+    // сброс CPU: после конфигурации и по кнопке
     reg [7:0] rst_cnt = 8'h0;
-    reg       rst_btn_q1 = 1'b1, rst_btn_q2 = 1'b1;
-    always @(posedge clk) begin
-        rst_btn_q1 <= ck_rst;
-        rst_btn_q2 <= rst_btn_q1;
-        if (!rst_btn_q2)          rst_cnt <= 8'h0;
+    reg       rst_q1 = 1'b1, rst_q2 = 1'b1;
+    always @(posedge CLK100MHZ) begin
+        rst_q1 <= ck_rst;
+        rst_q2 <= rst_q1;
+        if (!rst_q2)               rst_cnt <= 8'h0;
         else if (rst_cnt != 8'hFF) rst_cnt <= rst_cnt + 1'b1;
     end
-    wire reset = (rst_cnt != 8'hFF);
+    wire cpu_reset = (rst_cnt != 8'hFF);
 
     // ---------------------------------------------------------------
-    // Ядро
+    // Такты DDR3: 100 МГц -> 166,667 МГц (sys_clk) и 200 МГц (clk_ref);
+    // MIG сконфигурирован «System Clock: No Buffer» (см. ip/mig.prj)
     // ---------------------------------------------------------------
-    wire        i_cyc, i_stb, i_we;
-    wire [29:0] i_adr;
-    wire [31:0] i_dat_w;
-    wire [3:0]  i_sel;
-    wire [2:0]  i_cti;
-    wire [1:0]  i_bte;
-    reg         i_ack = 1'b0;
-    wire [31:0] i_dat_r;
+    wire clk_sys_unbuf, clk_ref_unbuf, clk_fb_unbuf, clk_fb;
+    wire mmcm_locked;
+    wire ddr3_sys_clk_i, ddr3_clk_ref_i;
 
-    wire        d_cyc, d_stb, d_we;
-    wire [29:0] d_adr;
-    wire [31:0] d_dat_w;
-    wire [3:0]  d_sel;
-    wire [2:0]  d_cti;
-    wire [1:0]  d_bte;
-    reg         d_ack = 1'b0;
-    reg  [31:0] d_dat_r;
-
-    VexRiscv u_cpu (
-        .externalResetVector    (32'h0000_0000),
-        .timerInterrupt         (1'b0),
-        .softwareInterrupt      (1'b0),
-        .externalInterruptArray (32'h0),
-        .iBusWishbone_CYC      (i_cyc),
-        .iBusWishbone_STB      (i_stb),
-        .iBusWishbone_ACK      (i_ack),
-        .iBusWishbone_WE       (i_we),
-        .iBusWishbone_ADR      (i_adr),
-        .iBusWishbone_DAT_MISO (i_dat_r),
-        .iBusWishbone_DAT_MOSI (i_dat_w),
-        .iBusWishbone_SEL      (i_sel),
-        .iBusWishbone_ERR      (1'b0),
-        .iBusWishbone_CTI      (i_cti),
-        .iBusWishbone_BTE      (i_bte),
-        .dBusWishbone_CYC      (d_cyc),
-        .dBusWishbone_STB      (d_stb),
-        .dBusWishbone_ACK      (d_ack),
-        .dBusWishbone_WE       (d_we),
-        .dBusWishbone_ADR      (d_adr),
-        .dBusWishbone_DAT_MISO (d_dat_r),
-        .dBusWishbone_DAT_MOSI (d_dat_w),
-        .dBusWishbone_SEL      (d_sel),
-        .dBusWishbone_ERR      (1'b0),
-        .dBusWishbone_CTI      (d_cti),
-        .dBusWishbone_BTE      (d_bte),
-        .clk                   (clk),
-        .reset                 (reset)
+    MMCME2_BASE #(
+        .CLKIN1_PERIOD    (10.0),
+        .CLKFBOUT_MULT_F  (10.0),
+        .DIVCLK_DIVIDE    (1),
+        .CLKOUT0_DIVIDE_F (6.0),
+        .CLKOUT1_DIVIDE   (5),
+        .STARTUP_WAIT     ("FALSE")
+    ) u_ddr3_mmcm (
+        .CLKIN1 (CLK100MHZ), .CLKFBIN (clk_fb), .CLKFBOUT (clk_fb_unbuf),
+        .CLKOUT0 (clk_sys_unbuf), .CLKOUT1 (clk_ref_unbuf),
+        .CLKOUT2 (), .CLKOUT3 (), .CLKOUT4 (), .CLKOUT5 (), .CLKOUT6 (),
+        .CLKOUT0B (), .CLKOUT1B (), .CLKOUT2B (), .CLKOUT3B (), .CLKFBOUTB (),
+        .LOCKED (mmcm_locked), .PWRDWN (1'b0), .RST (!ck_rst)
     );
 
-    // ---------------------------------------------------------------
-    // BRAM: порт A — iBus (чтение), порт B — dBus
-    // ---------------------------------------------------------------
-    reg [31:0] mem [0:MEM_WORDS-1];
-    initial if (FIRMWARE_FILE != "") $readmemh(FIRMWARE_FILE, mem);
+    BUFG u_ddr3_bufg_fb  (.I(clk_fb_unbuf),  .O(clk_fb));
+    BUFG u_ddr3_bufg_sys (.I(clk_sys_unbuf), .O(ddr3_sys_clk_i));
+    BUFG u_ddr3_bufg_ref (.I(clk_ref_unbuf), .O(ddr3_clk_ref_i));
 
-    reg [31:0] mem_qa, mem_qb;
-
-    wire i_req = i_cyc && i_stb && !i_ack;
-    always @(posedge clk) begin
-        mem_qa <= mem[i_adr[AW-1:0]];
-        i_ack  <= i_req && !reset;
-    end
-    assign i_dat_r = mem_qa;
-
-    wire d_req   = d_cyc && d_stb && !d_ack;
-    wire d_io    = d_adr[29];                 // байтовый адрес[31]
-    wire d_ram   = !d_io;
-    integer b;
-    always @(posedge clk) begin
-        if (d_req && d_ram && d_we)
-            for (b = 0; b < 4; b = b + 1)
-                if (d_sel[b]) mem[d_adr[AW-1:0]][b*8 +: 8] <= d_dat_w[b*8 +: 8];
-        mem_qb <= mem[d_adr[AW-1:0]];
-    end
-
-    // ---------------------------------------------------------------
-    // IO: GPIO и UART
-    // ---------------------------------------------------------------
-    wire [1:0] io_reg  = d_adr[1:0];           // 0 GPIO, 1 UART div, 2 UART data, 3 такты
-    wire io_gpio = d_io && io_reg == 2'd0;
-    wire io_div  = d_io && io_reg == 2'd1;
-    wire io_dat  = d_io && io_reg == 2'd2;
-
-    reg  [31:0] gpio_reg = 32'h0;
-    reg  [31:0] cycle_cnt = 32'h0;
-    always @(posedge clk) cycle_cnt <= cycle_cnt + 1'b1;
-    assign led = gpio_reg[3:0];
-
-    wire [31:0] uart_div_do, uart_dat_do;
-    wire        uart_dat_wait;
-    wire        uart_dat_we = d_req && io_dat &&  d_we && d_sel[0];
-    wire        uart_dat_re = d_req && io_dat && !d_we;
-
-    simpleuart #(.DEFAULT_DIV(868)) u_uart (       // 100 МГц / 115200
-        .clk          (clk),
-        .resetn       (!reset),
-        .ser_tx       (uart_rxd_out),
-        .ser_rx       (uart_txd_in),
-        .reg_div_we   ((d_req && io_div && d_we) ? d_sel : 4'b0),
-        .reg_div_di   (d_dat_w),
-        .reg_div_do   (uart_div_do),
-        .reg_dat_we   (uart_dat_we),
-        .reg_dat_re   (uart_dat_re),
-        .reg_dat_di   (d_dat_w),
-        .reg_dat_do   (uart_dat_do),
-        .reg_dat_wait (uart_dat_wait)
+    wire ddr3_sys_rst_n;
+    reset_gen #(.HOLD_CYCLES(1_050_000)) u_ddr3_rst (
+        .clk (CLK100MHZ), .locked_in (mmcm_locked), .rstn_out (ddr3_sys_rst_n)
     );
 
-    reg        d_from_io = 1'b0;
-    reg [31:0] io_q      = 32'h0;
-    always @(posedge clk) begin
-        d_ack <= 1'b0;
-        if (reset) begin
-            gpio_reg <= 32'h0;
-        end else if (d_req) begin
-            d_from_io <= d_io;
-            if (d_ram) begin
-                d_ack <= 1'b1;
-            end else begin
-                case (io_reg)
-                    2'd0: begin
-                        if (d_we) for (b = 0; b < 4; b = b + 1)
-                            if (d_sel[b]) gpio_reg[b*8 +: 8] <= d_dat_w[b*8 +: 8];
-                        io_q  <= gpio_reg;
-                        d_ack <= 1'b1;
-                    end
-                    2'd1: begin io_q <= uart_div_do; d_ack <= 1'b1; end
-                    2'd2: if (!(uart_dat_we && uart_dat_wait)) begin
-                              io_q  <= uart_dat_do;   // значение до снятия recv_buf_valid
-                              d_ack <= 1'b1;
-                          end
-                    default: begin io_q <= cycle_cnt; d_ack <= 1'b1; end
-                endcase
-            end
-        end
-    end
-    always @* d_dat_r = d_from_io ? io_q : mem_qb;
+    wire         ui_clk, ui_rst, calib;
+    wire [27:0]  app_addr;
+    wire [2:0]   app_cmd;
+    wire         app_en, app_wdf_end, app_wdf_wren;
+    wire [127:0] app_wdf_data, app_rd_data;
+    wire [15:0]  app_wdf_mask;
+    wire         app_rd_data_end, app_rd_data_valid, app_rdy, app_wdf_rdy;
+
+    mig_7series_0 u_ddr3 (
+        .ddr3_dq (ddr3_dq), .ddr3_dqs_n (ddr3_dqs_n), .ddr3_dqs_p (ddr3_dqs_p),
+        .ddr3_addr (ddr3_addr), .ddr3_ba (ddr3_ba), .ddr3_ras_n (ddr3_ras_n),
+        .ddr3_cas_n (ddr3_cas_n), .ddr3_we_n (ddr3_we_n), .ddr3_reset_n (ddr3_reset_n),
+        .ddr3_ck_p (ddr3_ck_p), .ddr3_ck_n (ddr3_ck_n), .ddr3_cke (ddr3_cke),
+        .ddr3_cs_n (ddr3_cs_n), .ddr3_dm (ddr3_dm), .ddr3_odt (ddr3_odt),
+        .sys_clk_i (ddr3_sys_clk_i), .clk_ref_i (ddr3_clk_ref_i),
+        .app_addr (app_addr), .app_cmd (app_cmd), .app_en (app_en),
+        .app_wdf_data (app_wdf_data), .app_wdf_end (app_wdf_end),
+        .app_wdf_mask (app_wdf_mask), .app_wdf_wren (app_wdf_wren),
+        .app_rd_data (app_rd_data), .app_rd_data_end (app_rd_data_end),
+        .app_rd_data_valid (app_rd_data_valid), .app_rdy (app_rdy), .app_wdf_rdy (app_wdf_rdy),
+        .app_sr_req (1'b0), .app_ref_req (1'b0), .app_zq_req (1'b0),
+        .app_sr_active (), .app_ref_ack (), .app_zq_ack (),
+        .ui_clk (ui_clk), .ui_clk_sync_rst (ui_rst),
+        .init_calib_complete (calib), .device_temp (),
+        .sys_rst (ddr3_sys_rst_n)
+    );
+
+    vex_soc #(.FIRMWARE_FILE(FIRMWARE_FILE)) u_soc (
+        .clk (CLK100MHZ), .reset (cpu_reset),
+        .led (led), .uart_tx (uart_rxd_out), .uart_rx (uart_txd_in),
+        .eth_ref_clk (eth_ref_clk), .eth_rstn (eth_rstn),
+        .eth_rx_clk (eth_rx_clk), .eth_rx_dv (eth_rx_dv), .eth_rxd (eth_rxd),
+        .eth_tx_clk (eth_tx_clk), .eth_tx_en (eth_tx_en), .eth_txd (eth_txd),
+        .eth_mdc (eth_mdc), .eth_mdio (eth_mdio),
+        .ui_clk (ui_clk), .ui_rst (ui_rst), .calib_done (calib),
+        .app_addr (app_addr), .app_cmd (app_cmd), .app_en (app_en),
+        .app_wdf_data (app_wdf_data), .app_wdf_end (app_wdf_end),
+        .app_wdf_mask (app_wdf_mask), .app_wdf_wren (app_wdf_wren),
+        .app_rd_data (app_rd_data), .app_rd_data_valid (app_rd_data_valid),
+        .app_rdy (app_rdy), .app_wdf_rdy (app_wdf_rdy)
+    );
 
 endmodule
