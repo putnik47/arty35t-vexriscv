@@ -34,11 +34,6 @@ static uint8_t uart_getc_block(void) {
     while ((c = uart_getc()) < 0) { }
     return (uint8_t)c;
 }
-static uint32_t flash_word(uint32_t a) {
-    uint32_t w;
-    flash_read(a, (uint8_t *)&w, 4);
-    return w;
-}
 static void go(uint32_t addr) {
     dcache_flush();
     icache_flush();
@@ -64,11 +59,12 @@ int main(void) {
 
         /* 2. SPI flash */
         flash_init();
-        uint32_t magic = flash_word(FLASH_APP), addr = flash_word(FLASH_APP + 4);
-        uint32_t len = flash_word(FLASH_APP + 8), want = flash_word(FLASH_APP + 12);
+        uint32_t h[4];                                /* magic, addr, len, sum */
+        flash_read_q(FLASH_APP, h, 4);
+        uint32_t magic = h[0], addr = h[1], len = h[2], want = h[3];
         if (magic != MAGIC) { uart_puts("FLASH: no app\r\n"); continue; }
         uart_puts("FLASH "); hex(addr); uart_putc(' '); hex(len);
-        flash_read(FLASH_APP + 16, (uint8_t *)addr, len);
+        flash_read_q(FLASH_APP + 16, (uint32_t *)addr, len / 4);   /* 0x6B, 4 линии */
         uint32_t sum = 0;
         for (uint32_t i = 0; i < (len + 3) / 4; i++) sum += ((volatile uint32_t *)addr)[i];
         if (sum != want) { uart_puts(" BAD SUM\r\n"); continue; }

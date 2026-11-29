@@ -30,6 +30,7 @@
 #define QSPI_CTRL  (*(volatile uint32_t *)0x85000000)   /* [0] = 1 — CS активен */
 #define QSPI_TX    (*(volatile uint32_t *)0x85000004)   /* запись: передать байт */
 #define QSPI_RX    (*(volatile uint32_t *)0x85000008)   /* чтение: передать 0x00, вернуть принятый */
+#define QSPI_QUAD  (*(volatile uint32_t *)0x8500000C)   /* запись: 8 тактов ожидания и отпустить DQ; чтение: 4 байта по 4 линиям */
 
 static inline void    flash_cs(int on)      { QSPI_CTRL = on ? 1u : 0u; }
 static inline void    flash_tx(uint8_t b)   { QSPI_TX = b; }
@@ -39,6 +40,16 @@ static inline void flash_read(uint32_t addr, uint8_t *dst, uint32_t n) {
     flash_cs(1);
     flash_tx(0x03); flash_tx(addr >> 16); flash_tx(addr >> 8); flash_tx(addr);
     while (n--) *dst++ = flash_rx();
+    flash_cs(0);
+}
+/* быстрое чтение 0x6B Quad Output Fast Read: команда и адрес по одной линии,
+   8 тактов ожидания, данные по четырём (12,5 МБ/с при SCK 25 МГц). n — в словах,
+   flash-адрес и dst выровнены на 4. */
+static inline void flash_read_q(uint32_t addr, uint32_t *dst, uint32_t n) {
+    flash_cs(1);
+    flash_tx(0x6B); flash_tx(addr >> 16); flash_tx(addr >> 8); flash_tx(addr);
+    QSPI_QUAD = 0;
+    while (n--) *dst++ = QSPI_QUAD;
     flash_cs(0);
 }
 /* после конфигурации FPGA STARTUPE2 «съедает» первые 3 фронта SCK — прогон

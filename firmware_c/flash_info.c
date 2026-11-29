@@ -7,7 +7,9 @@
              (FFFFFFFF — не найдено)
      FF      сколько из первых 4 КБ равны 0xFF (4096 = область стёрта)
      MODEL   расхождения с содержимым модели flash в тестбенче (на плате не 0 — это норма)
-     SPEED   чтение 64 КБ: такты CPU и КБ/с                                           */
+     SPEED   чтение 64 КБ: такты CPU и КБ/с
+     QCMP    чтение 0x6B по 4 линиям против однобитного (0 = совпало)
+     QSPEED  то же по 4 линиям (с суммой байтов, как SPEED), QRAW — только чтение   */
 
 static void hex(uint32_t v, int n) {
     uart_putc(' ');
@@ -61,6 +63,29 @@ int main(void) {
     /* 64 КБ за t тактов по 10 нс: КБ/с = 64 / (t * 1e-8) = 6400000 / (t / 1000) — в 32 битах */
     uart_puts("SPEED"); dec(t); uart_puts(" cycles,"); dec(6400000u / (t / 1000u));
     uart_puts(" KB/s, sum"); hex(sum, 8); uart_puts("\r\n");
+
+    /* то же по 4 линиям (0x6B) и сверка с однобитным чтением */
+    static uint32_t qbuf[1024];
+    flash_read_q(0, qbuf, 1024);
+    uint32_t qerr = 0;
+    for (int i = 0; i < 4096; i++) if (((uint8_t *)qbuf)[i] != buf[i]) qerr++;
+    uart_puts("QCMP"); dec(qerr); uart_puts(" errors / 4096\r\n");
+    t0 = CYCLES();
+    uint32_t qsum = 0;
+    for (uint32_t blk = 0; blk < 16; blk++) {
+        flash_read_q(blk * 4096, qbuf, 1024);
+        for (int i = 0; i < 1024; i++) {
+            uint32_t w = qbuf[i];
+            qsum += (w & 255) + ((w >> 8) & 255) + ((w >> 16) & 255) + (w >> 24);
+        }
+    }
+    t = CYCLES() - t0;
+    uart_puts("QSPEED"); dec(t); uart_puts(" cycles,"); dec(6400000u / (t / 1000u));
+    uart_puts(" KB/s, sum"); hex(qsum, 8); uart_puts(qsum == sum ? " OK\r\n" : " MISMATCH\r\n");
+    t0 = CYCLES();
+    for (uint32_t blk = 0; blk < 16; blk++) flash_read_q(blk * 4096, qbuf, 1024);
+    t = CYCLES() - t0;
+    uart_puts("QRAW"); dec(t); uart_puts(" cycles,"); dec(6400000u / (t / 1000u)); uart_puts(" KB/s\r\n");
 
     uart_puts("DONE\r\n");
     for (;;) GPIO = 0xAu;

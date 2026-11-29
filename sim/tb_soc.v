@@ -26,13 +26,19 @@ module tb_soc;
     wire [3:0] led; wire tx;
 
     // SPI flash: модель вместо микросхемы (на плате SCK идёт через STARTUPE2)
-    wire f_sck, f_cs_n, f_mosi, f_miso;
-    spi_flash_model u_flash (.sck (f_sck), .cs_n (f_cs_n), .mosi (f_mosi), .miso (f_miso));
+    wire f_sck, f_cs_n, f_mosi, f_oe;
+    wire [3:0] f_dq;
+    assign f_dq[0] = f_oe ? f_mosi : 1'bz;
+    assign f_dq[2] = f_oe ? 1'b1 : 1'bz;
+    assign f_dq[3] = f_oe ? 1'b1 : 1'bz;
+    spi_flash_model u_flash (.sck (f_sck), .cs_n (f_cs_n), .dq (f_dq));
+    // модель и FPGA не должны вести DQ одновременно
+    always @(posedge clk) if (u_flash.drv_q && f_oe) $display("ERROR: QSPI DQ contention at %0t", $time);
     vex_soc #(.FIRMWARE_FILE("prog.hex")) u_soc (
         .clk (clk), .reset (reset), .led (led), .uart_tx (tx), .uart_rx (1'b1),
         .eth_ref_clk (), .eth_rstn (), .eth_rx_clk (erx), .eth_rx_dv (1'b0), .eth_rxd (4'h0),
         .eth_tx_clk (etx), .eth_tx_en (), .eth_txd (), .eth_mdc (), .eth_mdio (),
-        .qspi_sck (f_sck), .qspi_cs_n (f_cs_n), .qspi_mosi (f_mosi), .qspi_miso (f_miso),
+        .qspi_sck (f_sck), .qspi_cs_n (f_cs_n), .qspi_mosi (f_mosi), .qspi_oe (f_oe), .qspi_din (f_dq),
         .ui_clk (ui_clk), .ui_rst (ui_rst), .calib_done (calib),
         .app_addr (app_addr), .app_cmd (app_cmd), .app_en (app_en),
         .app_wdf_data (app_wdf_data), .app_wdf_end (app_wdf_end), .app_wdf_mask (app_wdf_mask),

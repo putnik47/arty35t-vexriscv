@@ -5,11 +5,12 @@
 // свой кэш тут не нужен, у ядра есть I-кэш и D-кэш.
 //
 // Что приходит от ядра (окно DDR3 = 0x1000_0000, 256 МБ, кэшируемое):
-//   * чтение строки кэша: бёрст из 8 слов (CTI=010 ... 111), всегда с
-//     начала 32-байтной строки. Мост читает строку целиком — ДВА пакета
-//     по 128 бит, оба запроса уходят в арбитр подряд (два чтения «в
-//     полёте»), — и отдаёт 8 слов по одному на каждый ACK;
-//   * одиночное чтение (CTI=000) — так же читается вся 32-байтная строка
+//   * чтение строки кэша: бёрст (CTI=010 ... 111), всегда с начала строки.
+//     Мост читает строку целиком — PKTS пакетов по 128 бит, все запросы
+//     уходят в арбитр подряд (несколько чтений «в полёте»), — и отдаёт
+//     слова по одному на каждый ACK. PKTS = 2 — строка 32 байта (VexRiscv
+//     standard), PKTS = 4 — 64 байта (VexRiscv SMP, вариант для Linux);
+//   * одиночное чтение (CTI=000) — так же читается вся строка
 //     (простота; некэшируемых обращений к DDR3 ядро не делает);
 //   * запись слова (D-кэш write-through) — отложенная (posted): ACK
 //     сразу, как только запрос передан в домен ui_clk; один 128-битный
@@ -21,7 +22,9 @@
 //
 // CDC: toggle-синхронизаторы (как во всём проекте). tx_* и rd_buf
 // квази-статичны: меняются только когда другая сторона их не читает.
-module ddr3_wb_bridge (
+module ddr3_wb_bridge #(
+    parameter PKTS = 2              // 128-битных пакетов в строке: 2 или 4
+) (
     input  wire          clk,       // домен CPU
     input  wire          reset,     // активный высокий
 
@@ -49,8 +52,11 @@ module ddr3_wb_bridge (
     input  wire          p_rsp_valid,
     input  wire [127:0]  p_rsp_data
 );
-    // байтовый адрес[27:5] = номер 32-байтной строки = wb_adr[25:3]
-    wire [22:0] blk     = wb_adr[25:3];
+    localparam WB = (PKTS == 4) ? 4 : 3;    // бит номера слова в строке
+    localparam PB = WB - 2;                 // бит номера пакета в строке
+    localparam BW = 26 - WB;                // бит номера строки (256 МБ)
+    // номер строки = wb_adr[25:WB] (wb_adr — адрес слова)
+    wire [BW-1:0] blk   = wb_adr[25:WB];
     wire        req     = wb_cyc && wb_stb && !wb_ack;
 
     // ---------------------------------------------------------------
@@ -60,14 +66,14 @@ module ddr3_wb_bridge (
     reg [1:0]   cs = C_IDLE;
 
     reg         start_tog = 1'b0;
-    reg  [22:0] tx_blk    = 23'h0;
-    reg  [2:0]  tx_word   = 3'h0;
+    reg  [BW-1:0] tx_blk  = {BW{1'b0}};
+    reg  [WB-1:0] tx_word = {WB{1'b0}};
     reg  [31:0] tx_wdata  = 32'h0;
     reg  [3:0]  tx_sel    = 4'h0;
     reg         tx_write  = 1'b0;
 
-    reg  [22:0] buf_blk   = 23'h0;      // какая строка лежит в rd_buf
-    reg  [255:0] rd_buf   = 256'h0;     // домен ui_clk, квази-статичен к done
+    reg  [BW-1:0] buf_blk = {BW{1'b0}};             // какая строка лежит в rd_buf
+    reg  [PKTS*128-1:0] rd_buf = {PKTS*128{1'b0}};  // домен ui_clk, квази-статичен к done
     reg         done_tog  = 1'b0;       // домен ui_clk
 
     reg d1 = 1'b0, d2 = 1'b0, d3 = 1'b0;
@@ -87,7 +93,7 @@ module ddr3_wb_bridge (
             case (cs)
                 C_IDLE: if (req && (!busy || done_pulse)) begin
                     tx_blk    <= blk;
-                    tx_word   <= wb_adr[2:0];
+                    tx_word   <= wb_adr[WB-1:0];
                     tx_wdata  <= wb_dat_w;
                     tx_sel    <= wb_sel;
                     tx_write  <= wb_we;
@@ -108,8 +114,8 @@ module ddr3_wb_bridge (
                     if (!wb_cyc) begin
                         cs <= C_IDLE;
                     end else if (req) begin
-                        if (!wb_we && wb_adr[25:3] == buf_blk) begin
-                            wb_dat_r <= rd_buf[wb_adr[2:0]*32 +: 32];
+                        if (!wb_we && wb_adr[25:WB] == buf_blk) begin
+                            wb_dat_r <= rd_buf[wb_adr[WB-1:0]*32 +: 32];
                             wb_ack   <= 1'b1;
                             if (wb_cti == 3'b111 || wb_cti == 3'b000) cs <= C_IDLE;
                         end else begin
@@ -132,8 +138,8 @@ module ddr3_wb_bridge (
 
     localparam U_IDLE = 2'd0, U_REQ = 2'd1, U_RSP = 2'd2, U_DONE = 2'd3;
     reg [1:0] us = U_IDLE;
-    reg       second = 1'b0;      // выдан ли уже второй пакет строки
-    reg       got    = 1'b0;      // пришёл ли первый ответ
+    reg [PB-1:0] nreq = {PB{1'b0}};   // номер последнего запрошенного пакета
+    reg [PB-1:0] nrsp = {PB{1'b0}};   // номер следующего ожидаемого ответа
 
     always @(posedge ui_clk) begin
         if (ui_rst) begin
@@ -145,15 +151,15 @@ module ddr3_wb_bridge (
                     last_seen <= s2;
                     p_valid   <= 1'b1;
                     p_write   <= tx_write;
-                    second    <= 1'b0;
-                    got       <= 1'b0;
+                    nreq      <= {PB{1'b0}};
+                    nrsp      <= {PB{1'b0}};
                     if (tx_write) begin
-                        p_line  <= {tx_blk, tx_word[2]};
+                        p_line  <= {tx_blk, tx_word[WB-1:2]};
                         p_wdata <= {4{tx_wdata}};
                         p_wmask <= 16'hFFFF;
                         p_wmask[tx_word[1:0]*4 +: 4] <= ~tx_sel;
                     end else begin
-                        p_line  <= {tx_blk, 1'b0};
+                        p_line  <= {tx_blk, {PB{1'b0}}};
                     end
                     us <= U_REQ;
                 end
@@ -162,9 +168,9 @@ module ddr3_wb_bridge (
                     if (p_write) begin
                         p_valid <= 1'b0;
                         us      <= U_DONE;
-                    end else if (!second) begin
-                        p_line <= {tx_blk, 1'b1};    // второй пакет строки — сразу
-                        second <= 1'b1;
+                    end else if (nreq != PKTS - 1) begin
+                        p_line <= {tx_blk, nreq + 1'b1};   // следующий пакет строки — сразу
+                        nreq   <= nreq + 1'b1;
                     end else begin
                         p_valid <= 1'b0;
                         us      <= U_RSP;
@@ -178,15 +184,11 @@ module ddr3_wb_bridge (
                 end
             endcase
 
-            // ответы чтений приходят по порядку: сначала пакет 0, потом 1
+            // ответы чтений приходят по порядку: пакет 0, 1, ...
             if (p_rsp_valid) begin
-                if (!got) begin
-                    rd_buf[127:0] <= p_rsp_data;
-                    got <= 1'b1;
-                end else begin
-                    rd_buf[255:128] <= p_rsp_data;
-                    us <= U_DONE;
-                end
+                rd_buf[nrsp*128 +: 128] <= p_rsp_data;
+                nrsp <= nrsp + 1'b1;
+                if (nrsp == PKTS - 1) us <= U_DONE;
             end
         end
     end

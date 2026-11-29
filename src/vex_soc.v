@@ -17,7 +17,7 @@
 //   0x8300_0000  DMA DDR3 (ddr3_dma): CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST
 //   0x8400_0000  CLINT (раскладка SiFive): +0x0000 msip, +0x4000 mtimecmp (64 бит),
 //                +0xBFF8 mtime (64 бит, 100 МГц) — таймер для FreeRTOS и т. п.
-//   0x8500_0000  QSPI flash (qspi_ctrl): +0 CTRL (CS), +4 TX байт, +8 RX (передать 0x00 и принять)
+//   0x8500_0000  QSPI flash (qspi_ctrl): +0 CTRL (CS), +4 TX байт, +8 RX (передать 0x00 и принять), +C QUAD (dummy / 4 байта по 4 линиям)
 //
 // Когерентность: D-кэш write-through, поэтому записи CPU видны DMA сразу
 // (DMA ждёт, пока отложенная запись моста дойдёт до арбитра — hold). После
@@ -47,7 +47,8 @@ module vex_soc #(
     output wire        qspi_sck,
     output wire        qspi_cs_n,
     output wire        qspi_mosi,
-    input  wire        qspi_miso,
+    output wire        qspi_oe,      // 1 - FPGA ведёт DQ0, DQ2, DQ3; 0 - все DQ входы (четырёхбитный приём)
+    input  wire [3:0]  qspi_din,     // DQ3..DQ0
 
     // MIG native-интерфейс (домен ui_clk)
     input  wire          ui_clk,
@@ -272,7 +273,7 @@ module vex_soc #(
         .clk (clk), .reset (reset),
         .valid (io_valid && qspi_sel_w), .addr (io_addr[3:0]), .we (d_we), .wdata (d_dat_w),
         .ready (qspi_ready), .rdata (qspi_rdata),
-        .sck (qspi_sck), .cs_n (qspi_cs_n), .mosi (qspi_mosi), .miso (qspi_miso)
+        .sck (qspi_sck), .cs_n (qspi_cs_n), .mosi (qspi_mosi), .oe (qspi_oe), .din (qspi_din)
     );
 
     // CLINT: mtime считает такты CPU (100 МГц), mtimecmp при сбросе = все
