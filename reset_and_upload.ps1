@@ -1,25 +1,23 @@
-﻿# Единая точка входа для "сменить прошивку без пересборки битстрима":
-# 1) перепрограммирует FPGA (это единственный способ сбросить CPU на этой
-#    плате — нет отдельной кнопки reset для user-логики, только полная
-#    JTAG-перезагрузка, ~10 секунд, НЕ пересборка);
-# 2) сразу заливает firmware_c/app.bin по UART.
-#
-# Делать эти два шага отдельно опасно: если просто вызвать upload_firmware.ps1
-# без свежего сброса, байты уйдут не в загрузчик, а в УЖЕ РАБОТАЮЩЕЕ
-# приложение — а у него есть цикл эха по UART, который отразит их обратно
-# как "мусор" (на самом деле это будет содержимое самого app.bin).
+# Перепрограммирует FPGA (это и сброс CPU) и заливает программу в BRAM через
+# UART-загрузчик. Загрузчик ждёт программу ~3 с после старта, потом грузит
+# программу из SPI flash, - поэтому прошивка и отправка идут одновременно
+# (lib_board.ps1).
+#   powershell -File reset_and_upload.ps1 -BinPath firmware_c/app.bin
 param(
-    [string]$Port = "COM4",
+    [string]$Port    = "COM4",
     [string]$BitFile = "vex_project\vex_project.runs\impl_1\vex_top.bit",
-    [string]$BinPath = "firmware_c/app.bin"
+    [string]$BinPath = "firmware_c/app.bin",
+    [int]$Seconds    = 6,
+    [switch]$NoProgram
 )
-
 $ErrorActionPreference = "Stop"
-$vivado = "C:\Xilinx\Vivado\2024.2\bin\vivado.bat"
-
-Write-Host "=== Перепрограммирование FPGA (сброс CPU) ==="
-& $vivado -mode batch -source program_fpga.tcl -nolog -nojournal -tclargs $BitFile
-if ($LASTEXITCODE -ne 0) { throw "program_fpga.tcl завершился с ошибкой" }
-
-Write-Host "`n=== Заливка прошивки по UART ==="
-& (Join-Path $PSScriptRoot "upload_firmware.ps1") -Port $Port -BinPath $BinPath -AssumeReady
+Push-Location $PSScriptRoot
+try {
+    . "$PSScriptRoot\lib_board.ps1"
+    $app = [System.IO.File]::ReadAllBytes((Resolve-Path $BinPath))
+    $sp = Invoke-ProgramAndSend -Port $Port -BitFile $BitFile -Payload (New-BootPayload $app) -NoProgram:$NoProgram
+    try {
+        Write-Host "OK: отправлено $($app.Length) байт в $Port"
+        Show-Output $sp $Seconds
+    } finally { $sp.Close() }
+} finally { Pop-Location }

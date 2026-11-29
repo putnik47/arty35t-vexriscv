@@ -2,7 +2,7 @@
 # в firmware_c/app.bin для заливки по UART (upload_firmware.ps1 / reset_and_upload.ps1).
 #   powershell -File build_rtos.ps1
 #   powershell -File build_rtos.ps1 -Defines "-DSTATS_MS=5","-DSTOP_AFTER=3"   # для симуляции
-param([string[]]$Defines = @(), [string]$Ld = "firmware_c/link_app.ld")   # -Ld firmware_c/link_ddr.ld — собрать для DDR3
+param([string[]]$Defines = @(), [string]$Ld = "firmware_c/link_app.ld")   # -Ld firmware_c/link_ddr.ld - собрать для DDR3
 $ErrorActionPreference = "Stop"
 $env:PATH = "C:\msys64-arm64\clangarm64\bin;$env:PATH"
 Push-Location $PSScriptRoot
@@ -20,7 +20,7 @@ try {
     $objs = New-Object System.Collections.Generic.List[string]
     function Build-Obj([string]$src, [string[]]$extra) {
         $o = Join-Path $out (([IO.Path]::GetFileNameWithoutExtension($src)) + ".o")
-        # чистый ассемблер (.s) — только флаги цели: остальные дают предупреждения,
+        # чистый ассемблер (.s) - только флаги цели: остальные дают предупреждения,
         # а PowerShell 5.1 при запуске в том же процессе считает их ошибкой
         if ($src.EndsWith(".s")) { clang @target @extra -c $src -o $o }
         else                     { clang @cflags @extra -c $src -o $o }

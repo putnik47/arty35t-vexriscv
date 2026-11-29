@@ -1,12 +1,12 @@
 # Компилирует firmware_c/*.c через нативный ARM64 clang (MSYS2 clangarm64,
-# см. reference-riscv-toolchain-arm64 в памяти) и линкует по адресу 0x100
+# см. reference-riscv-toolchain-arm64 в памяти) и линкует по адресу 0x400
 # (link_app.ld) — это ПОЛЬЗОВАТЕЛЬСКАЯ прошивка, которая заливается на плату
 # по UART загрузчиком (boot.c, см. build_boot.ps1), а не зашивается в
 # битстрим. Результат — сырой firmware_c/app.bin для upload_firmware.ps1,
 # плюс firmware_c/app_bytes.hex (один байт на строку) для симуляции.
 param(
     [string]$Src = "firmware_c/main.c",
-    # firmware_c/link_app.ld — в BRAM с 0x100 (через штатный загрузчик);
+    # firmware_c/link_app.ld — в BRAM с 0x400 (через штатный загрузчик);
     # firmware_c/link_ddr.ld — в DDR3 с 0x1000_0000 (через ddrload, upload_ddr.ps1)
     [string]$Ld = "firmware_c/link_app.ld"
 )
@@ -31,7 +31,7 @@ Remove-Item crt0.o, main.o
 riscv32-unknown-elf-objcopy -O binary firmware_c/app.elf firmware_c/app.bin
 
 $bytes = [System.IO.File]::ReadAllBytes("firmware_c/app.bin")
-$maxBytes = if ($Ld -like "*link_ddr*") { 16MB } else { 0x7700 }  # link_ddr.ld: 16 МБ; link_app.ld: 0x100..0x7800
+$maxBytes = if ($Ld -like "*link_ddr*") { 16MB } else { 0x7400 }  # link_ddr.ld: 16 МБ; link_app.ld: 0x400..0x7800
 if ($bytes.Length -gt $maxBytes) {
     throw "Прошивка не влезает в отведённые $maxBytes байт: $($bytes.Length)"
 }

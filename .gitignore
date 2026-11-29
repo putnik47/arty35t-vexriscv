@@ -45,3 +45,9 @@ build.log
 
 # объектники сборки FreeRTOS
 build_rtos/
+
+# образы для flash (make_flash_image.ps1 / write_cfgmem)
+flash_app.bin
+sim_flash_app.bin
+flash.mcs
+flash.prm

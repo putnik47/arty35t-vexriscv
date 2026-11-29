@@ -1,6 +1,6 @@
 ﻿# Заливает firmware_c/app.bin на плату через UART-загрузчик (boot.c):
 # отправляет 2 байта длины (little-endian) и сами байты прошивки.
-# Загрузчик, получив их, кладёт байты по адресу 0x100 и прыгает туда.
+# Загрузчик, получив их, кладёт байты по адресу 0x400 и прыгает туда.
 #
 # ВАЖНО: плата должна быть только что сброшена (питание/кнопка RESET/
 # репрограммирование) — загрузчик ждёт данные только один раз после сброса,
@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $bytes = [System.IO.File]::ReadAllBytes($BinPath)
-if ($bytes.Length -gt 0x7700) { throw "Прошивка слишком большая: $($bytes.Length) байт" }
+if ($bytes.Length -gt 0x7400) { throw "Прошивка слишком большая: $($bytes.Length) байт" }
 
 $len = $bytes.Length
 $header = [byte[]]@(($len -band 0xFF), (($len -shr 8) -band 0xFF))

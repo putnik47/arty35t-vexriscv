@@ -26,7 +26,7 @@ riscv32-unknown-elf-objcopy -O binary firmware_c/boot.elf firmware_c/boot.bin
 $MEM_WORDS = 8192  # должно совпадать с MEM_WORDS в soc_top.v
 
 $bytes = [System.IO.File]::ReadAllBytes("firmware_c/boot.bin")
-if ($bytes.Length -gt 256) { throw "Загрузчик не влезает в отведённые 256 байт: $($bytes.Length)" }
+if ($bytes.Length -gt 1024) { throw "Загрузчик не влезает в отведённые 1024 байта: $($bytes.Length)" }
 
 $lines = New-Object System.Collections.Generic.List[string]
 $words = [Math]::Ceiling($bytes.Length / 4)
@@ -43,4 +43,4 @@ for ($i = $words; $i -lt $MEM_WORDS; $i++) { $lines.Add("00000000") }
 Set-Content -Path "firmware/firmware.hex"     -Value $lines -Encoding ascii
 Set-Content -Path "firmware/firmware_sim.hex" -Value $lines -Encoding ascii
 
-Write-Host "OK: загрузчик $($bytes.Length) байт (из 256 отведённых), memory image $MEM_WORDS слов"
+Write-Host "OK: загрузчик $($bytes.Length) байт (из 1024 отведённых), memory image $MEM_WORDS слов"

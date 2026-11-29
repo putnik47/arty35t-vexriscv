@@ -2,7 +2,7 @@
 // Тестбенч всего vex_soc: VexRiscv + BRAM + мост DDR3 + арбитр + DMA +
 // Ethernet + UART, MIG заменён поведенческой моделью (sim/mig_ui_model.v:
 // случайный backpressure, задержки чтений, BL8-семантика адресов).
-// Программа — в BRAM с 0x100 (в слове 0 — переход), загрузчик не нужен.
+// Программа — в BRAM с 0x400 (в слове 0 — переход), загрузчик не нужен.
 // Запуск: sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c
 module tb_soc;
     reg clk = 0; always #5000 clk = ~clk;                 // 100 МГц

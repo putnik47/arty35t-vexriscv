@@ -7,7 +7,7 @@ ENTRY(_start)
    (см. link_app.ld) и туда же передаётся управление. */
 MEMORY
 {
-    RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 256
+    RAM (rwx) : ORIGIN = 0x00000000, LENGTH = 1024
 }
 
 SECTIONS
