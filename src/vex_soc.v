@@ -15,6 +15,8 @@
 //   0x8200_000C  счётчик тактов CPU (CSR cycle в этом варианте ядра = 0)
 //   0x8210_0000  Ethernet (eth_periph): TX/RX буферы и управление
 //   0x8300_0000  DMA DDR3 (ddr3_dma): CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST
+//   0x8400_0000  CLINT (раскладка SiFive): +0x0000 msip, +0x4000 mtimecmp (64 бит),
+//                +0xBFF8 mtime (64 бит, 100 МГц) — таймер для FreeRTOS и т. п.
 //
 // Когерентность: D-кэш write-through, поэтому записи CPU видны DMA сразу
 // (DMA ждёт, пока отложенная запись моста дойдёт до арбитра — hold). После
@@ -59,6 +61,12 @@ module vex_soc #(
     localparam integer MEM_WORDS = 8192;
     localparam integer AW = 13;
 
+    // CLINT -> ядро (логика ниже, в блоке IO)
+    reg         clint_mtip = 1'b0;
+    reg         clint_msip = 1'b0;
+    reg         clint_ack  = 1'b0;
+    reg  [31:0] clint_q    = 32'h0;
+
     // ---------------------------------------------------------------
     // Ядро
     // ---------------------------------------------------------------
@@ -82,8 +90,8 @@ module vex_soc #(
 
     VexRiscv u_cpu (
         .externalResetVector    (32'h0000_0000),
-        .timerInterrupt         (1'b0),
-        .softwareInterrupt      (1'b0),
+        .timerInterrupt         (clint_mtip),
+        .softwareInterrupt      (clint_msip),
         .externalInterruptArray (32'h0),
         .iBusWishbone_CYC (i_cyc), .iBusWishbone_STB (i_stb), .iBusWishbone_ACK (i_ack),
         .iBusWishbone_WE  (i_we),  .iBusWishbone_ADR (i_adr), .iBusWishbone_DAT_MISO (i_dat_r),
@@ -248,19 +256,49 @@ module vex_soc #(
     // IO мимо всех устройств — отвечаем нулём, а не вешаем ядро
     wire eth_sel_w = io_addr[31:10] == 22'h008400;   // 0x0210_0000..0x0210_03FF
     wire dma_sel_w = io_addr[31:8]  == 24'h030000;   // 0x0300_0000..0x0300_00FF
+    wire clint_sel_w = io_addr[31:16] == 16'h0400;     // 0x0400_0000..0x0400_FFFF
+
+    // CLINT: mtime считает такты CPU (100 МГц), mtimecmp при сбросе = все
+    // единицы (прерывания нет, пока программа его не задаст). Прерывание
+    // таймера — уровень (mtime >= mtimecmp), как требует спецификация;
+    // снимается записью нового mtimecmp.
+    reg  [63:0] mtime    = 64'h0;
+    reg  [63:0] mtimecmp = {64{1'b1}};
+    wire        clint_req = io_valid && clint_sel_w && !clint_ack;
+    wire [15:0] clint_off = io_addr[15:0];
+    always @(posedge clk) begin
+        mtime      <= mtime + 1'b1;
+        clint_mtip <= (mtime >= mtimecmp);
+        clint_ack  <= 1'b0;
+        if (reset) begin
+            mtimecmp   <= {64{1'b1}};
+            clint_msip <= 1'b0;
+        end else if (clint_req) begin
+            clint_ack <= 1'b1;
+            case (clint_off)
+                16'h0000: begin clint_q <= {31'h0, clint_msip}; if (d_we && d_sel[0]) clint_msip <= d_dat_w[0]; end
+                16'h4000: begin clint_q <= mtimecmp[31:0];  if (d_we) mtimecmp[31:0]  <= d_dat_w; end
+                16'h4004: begin clint_q <= mtimecmp[63:32]; if (d_we) mtimecmp[63:32] <= d_dat_w; end
+                16'hBFF8: clint_q <= mtime[31:0];
+                16'hBFFC: clint_q <= mtime[63:32];
+                default:  clint_q <= 32'h0;
+            endcase
+        end
+    end
     reg  nul_ack = 1'b0;
     always @(posedge clk)
-        nul_ack <= io_valid && !loc_sel && !eth_sel_w && !dma_sel_w && !nul_ack;
+        nul_ack <= io_valid && !loc_sel && !eth_sel_w && !dma_sel_w && !clint_sel_w && !nul_ack;
 
     // ---------------------------------------------------------------
     // Ответ dBus
     // ---------------------------------------------------------------
-    assign d_ack = d_ram_ack || (owner == O_D && br_ack) || loc_ack || eth_ready || dma_ready || nul_ack;
+    assign d_ack = d_ram_ack || (owner == O_D && br_ack) || loc_ack || eth_ready || dma_ready || clint_ack || nul_ack;
     always @* begin
         if      (owner == O_D && br_ack) d_dat_r = br_dat_r;
         else if (loc_ack)                d_dat_r = loc_q;
         else if (eth_ready)              d_dat_r = eth_rdata;
         else if (dma_ready)              d_dat_r = dma_rdata;
+        else if (clint_ack)              d_dat_r = clint_q;
         else if (nul_ack)                d_dat_r = 32'h0;
         else                             d_dat_r = mem_qb;
     end

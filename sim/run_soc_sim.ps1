@@ -1,12 +1,14 @@
 ﻿# Симуляция всего vex_soc с поведенческой моделью MIG и программой из firmware_c:
 #   powershell -File sim\run_soc_sim.ps1 -Src firmware_c/ddr3_test.c
-param([string]$Src = "firmware_c/ddr3_test.c")
+param([string]$Src = "firmware_c/ddr3_test.c", [switch]$NoBuild)   # -NoBuild: взять готовый firmware_c/app.bin (например, от build_rtos.ps1)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
-    powershell -NoProfile -File build_firmware.ps1 -Src $Src | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "build_firmware" }
+    if (-not $NoBuild) {
+        powershell -NoProfile -File build_firmware.ps1 -Src $Src | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "build_firmware" }
+    }
 } finally { Pop-Location }
 
 $viv = "C:\Xilinx\Vivado\2024.2"

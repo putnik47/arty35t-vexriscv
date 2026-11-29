@@ -42,3 +42,6 @@ sim/glbl.v
 # логи Vivado batch
 create.log
 build.log
+
+# объектники сборки FreeRTOS
+build_rtos/

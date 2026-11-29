@@ -30,6 +30,7 @@ DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/
 | `0x8200_000C` | счётчик тактов (CSR `cycle` в этом варианте ядра читается как 0) |
 | `0x8210_0000` | Ethernet: буферы TX/RX и управление |
 | `0x8300_0000` | DMA DDR3: `CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST` |
+| `0x8400_0000` | CLINT (раскладка SiFive): `+0x0000` msip, `+0x4000` mtimecmp, `+0xBFF8` mtime (100 МГц) |
 
 Бит 31 = 1 — некэшируемая зона ядра; периферия получает адрес без него, поэтому модули
 из arty35t-picorv32 работают на тех же адресах.
@@ -59,7 +60,23 @@ DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/
 | CPU: попадания в D-кэш | 6 тактов на слово |
 | CPU и DMA одновременно | CPU — 3169 пар запись+чтение (PicoRV32: 1477), DMA медленнее на 16 % |
 
-Ресурсы всего SoC: 7287 LUT (35 %), 13 BRAM-тайлов, 4 DSP; тайминги на 100 МГц, запас +1,25 нс.
+Ресурсы всего SoC: 7410 LUT (36 %), 13 BRAM-тайлов, 4 DSP; тайминги на 100 МГц, запас +1,40 нс.
+
+## FreeRTOS
+
+FreeRTOS-Kernel V11.1.0 (`third_party/freertos`, порт GCC/RISC-V с CLINT; единственное изменение —
+`mhartid` = 0, см. `SOURCE.md`). Тик 1 мс от CLINT. Демо `firmware_c/rtos/rtos_demo.c`: три светодиода
+(две задачи и программный таймер), очередь производитель → потребитель, UDP echo в отдельной задаче,
+статистика в UART под мьютексом. Сборка: `powershell -File build_rtos.ps1`, затем `reset_and_upload.ps1
+-BinPath firmware_c/app.bin`. На плате:
+
+```
+FreeRTOS V11.1.0 on VexRiscv, tick 1 ms
+t=1000 ms cyc/tick=99995 q=100 qerr=0 eth=0/0 heap=3088 min=3088 stk(led0,prod,cons,eth,stats)=113,113,105,109,265
+t=2000 ms cyc/tick=100000 q=200 qerr=0 eth=0/0 heap=3088 min=3088 stk(led0,prod,cons,eth,stats)=113,113,105,109,257
+```
+
+15 КБ кода + 10 КБ кучи, всё в BRAM.
 
 ## Сборка и запуск
 
@@ -76,7 +93,7 @@ PicoRV32), `eth_echo.c` (UDP echo на 192.168.1.10:50000, на плате ещ�
 
 ## Симуляция
 
-- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` — весь `vex_soc` с поведенческой моделью MIG
+- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` (или `-NoBuild` после `build_rtos.ps1`) — весь `vex_soc` с поведенческой моделью MIG
   (`sim/mig_ui_model.v`) и настоящей прошивкой; результаты совпадают с платой
 
 `third_party/vexriscv/VexRiscv.v` — см. `SOURCE.md` (MIT). `src/simpleuart.v` — из
