@@ -178,6 +178,27 @@ flash сам, после включения питания, до приглаш�
 Проверено на плате: вход root, `uname`, `/proc/cpuinfo` (`rv32ima_zicsr_zifencei`, `sv32`),
 свободно ~234 МБ из 250 МБ, запись 16 МБ в tmpfs и `md5sum` дают правильный результат.
 
+### Консоль
+
+Shell доступен через UART того же USB-кабеля, через который идёт прошивка (FTDI: JTAG и
+последовательный порт). Порт — тот COM-порт платы, у которого больший номер (у автора COM4).
+
+```
+putty -serial COM4 -sercfg 115200,8,n,1,N
+```
+
+Для PuTTY без командной строки: Connection type — Serial, скорость 115200, Connection → Serial →
+Flow control: None. После Open нажмите Enter: появится `buildroot login:`. Вход — `root`, без пароля.
+
+- Корневая файловая система — initramfs в RAM: около 120 МБ доступно для записи, после
+  перезагрузки всё изменённое пропадает. Постоянного хранилища и сети пока нет.
+- Приёмный FIFO LiteUART — 16 байт: печатать руками можно, но длинный вставленный текст теряет
+  символы. Скрипт `linux_console.ps1` поэтому шлёт по символу с паузой.
+- В rootfs — busybox (около 300 команд: `vi`, `awk`, `sed`, `top`, `crontab` и др.), Python, Perl,
+  SSH и компилятора нет. Программы на C собираются в WSL тулчейном buildroot
+  (`riscv32-buildroot-linux-gnu-gcc`).
+- COM-порт открывается только одной программой: перед запуском скриптов закройте PuTTY.
+
 Сборка Linux — buildroot в WSL с внешним деревом
 [linux-on-litex-vexriscv](https://github.com/litex-hub/linux-on-litex-vexriscv) (тулчейн, ядро,
 rootfs, OpenSBI):
