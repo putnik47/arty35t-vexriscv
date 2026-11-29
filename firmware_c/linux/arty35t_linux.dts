@@ -1,0 +1,91 @@
+// Device tree для linux_soc (src/linux/linux_soc.v) на Arty A7-35T.
+// Сборка: dtc -O dtb -o rv32.dtb arty35t_linux.dts (make_linux.sh).
+// lboot кладёт его в 0x40EF_0000 (FW_JUMP_FDT_ADDR OpenSBI litex/vexriscv).
+// initrd-end подставляет make_linux.sh по размеру rootfs.cpio.gz.
+/dts-v1/;
+
+/ {
+    #address-cells = <1>;
+    #size-cells = <1>;
+    compatible = "putnik47,arty35t-linux-soc";
+    model = "Arty A7-35T VexRiscv SMP linux_soc";
+
+    chosen {
+        bootargs = "console=liteuart earlycon=liteuart,0xf0001000 rootwait";
+        linux,initrd-start = <0x41000000>;
+        linux,initrd-end = <0x41000000>;
+    };
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        timebase-frequency = <100000000>;
+
+        cpu@0 {
+            device_type = "cpu";
+            compatible = "riscv";
+            riscv,isa = "rv32ima";
+            riscv,isa-base = "rv32i";
+            riscv,isa-extensions = "i", "m", "a", "zicsr", "zifencei";
+            mmu-type = "riscv,sv32";
+            reg = <0>;
+            clock-frequency = <100000000>;
+            status = "okay";
+            d-cache-size = <4096>;
+            d-cache-sets = <1>;
+            d-cache-block-size = <64>;
+            i-cache-size = <4096>;
+            i-cache-sets = <1>;
+            i-cache-block-size = <64>;
+            d-tlb-size = <4>;
+            d-tlb-sets = <4>;
+            i-tlb-size = <4>;
+            i-tlb-sets = <4>;
+            tlb-split;
+
+            L0: interrupt-controller {
+                #address-cells = <0>;
+                #interrupt-cells = <1>;
+                interrupt-controller;
+                compatible = "riscv,cpu-intc";
+            };
+        };
+    };
+
+    memory@40000000 {
+        device_type = "memory";
+        reg = <0x40000000 0x10000000>;
+    };
+
+    // область OpenSBI (0x40F0_0000) резервирует сам OpenSBI: добавляет в
+    // device tree узлы mmode_resv* — свой reserved-memory пересекался бы с ними
+
+    soc {
+        #address-cells = <1>;
+        #size-cells = <1>;
+        compatible = "simple-bus";
+        interrupt-parent = <&intc0>;
+        ranges;
+
+        intc0: interrupt-controller@f0c00000 {
+            compatible = "sifive,fu540-c000-plic", "sifive,plic-1.0.0";
+            reg = <0xf0c00000 0x400000>;
+            #address-cells = <0>;
+            #interrupt-cells = <1>;
+            interrupt-controller;
+            interrupts-extended = <&L0 11 &L0 9>;
+            riscv,ndev = <32>;
+        };
+
+        uart0: serial@f0001000 {
+            compatible = "litex,liteuart";
+            reg = <0xf0001000 0x100>;
+            interrupts = <1>;
+            status = "okay";
+        };
+    };
+
+    aliases {
+        serial0 = &uart0;
+    };
+};

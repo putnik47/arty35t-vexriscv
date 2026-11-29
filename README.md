@@ -5,6 +5,8 @@ SoC на ядре **VexRiscv** для Digilent **Arty A7-35T**, 100 МГц: 32 �
 DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/putnik47/arty35t-picorv32)
 без изменений; новый — мост `ddr3_wb_bridge` между Wishbone ядра и арбитром.
 
+Второй SoC — для **Linux**: ядро VexRiscv SMP с MMU, Linux 6.12 сам загружается из flash до консоли (раздел [Linux](#linux)).
+
 ## Схема
 
 ```
@@ -135,6 +137,76 @@ powershell -File program_flash.ps1 -Bin firmware_c/rtos_ddr.bin -LoadAddr 0x1000
 На плате: после перезагрузки из flash FreeRTOS из DDR3 стартует сам. Программы в BRAM теперь
 начинаются с `0x400`; `reset_and_upload.ps1` и `upload_ddr.ps1` прошивают FPGA в фоне и отправляют
 программу по первому `BOOT` (`lib_board.ps1`).
+
+## Linux
+
+Отдельный SoC `linux_top` / `linux_soc` (проект `linux_project`). Linux 6.12 загружается на плате из
+flash сам, после включения питания, до приглашения `buildroot login:` за ~20 с. Полный лог —
+`docs/linux_boot_log.txt`.
+
+Чем он отличается от SoC для FreeRTOS:
+
+| | FreeRTOS (`vex_soc`) | Linux (`linux_soc`) |
+|---|---|---|
+| Ядро | VexRiscv standard: RV32IM, только M-режим | VexRiscv SMP из LiteX (`third_party/vexriscv_smp`): RV32IMA, MMU Sv32, режимы M/S/U |
+| Кэши | I$/D$ по 4 КБ, строка 32 Б | I$/D$ по 4 КБ, строка 64 Б |
+| Шина | iBus + dBus, IO — бит 31 | одна Wishbone (peripheral) на всё, карта адресов как в LiteX |
+| Таймер, прерывания | свой CLINT `0x8400_0000` | CLINT `0xF001_0000` и PLIC `0xF0C0_0000` внутри кластера |
+| UART | simpleuart `0x8200_0000` | `src/linux/liteuart.v` — регистры LiteUART `0xF000_1000` (их понимают OpenSBI и драйвер `liteuart`), FIFO 16 байт, IRQ → PLIC |
+| DDR3 | `0x1000_0000`, мост с PKTS = 2 | `0x4000_0000`, тот же мост с PKTS = 4, тот же арбитр и MIG |
+| Прочее | Ethernet, DMA | QSPI `0xF000_3000`, светодиоды `0xF000_2000`; Ethernet и DMA пока не подключены |
+
+Ресурсы: 7963 LUT (38 %), 100 МГц, WNS +0,906 нс.
+
+Запуск:
+
+1. Загрузчик `firmware_c/linux/lboot.c` в BRAM проверяет 64 КБ DDR3 и читает из flash по 4 линиям
+   таблицу `LNXB` с `0x18_0000` (сразу после битстрима). 14,5 МБ образов попадают в DDR3 за 2,4 с:
+
+   | Образ | Адрес в DDR3 | Размер |
+   |---|---|---|
+   | OpenSBI 1.3 (`fw_jump`, платформа `litex/vexriscv`) | `0x40F0_0000` | 258 КБ |
+   | device tree `firmware_c/linux/arty35t_linux.dts` | `0x40EF_0000` | 2 КБ |
+   | ядро Linux 6.12 (`Image`) | `0x4000_0000` | 8,5 МБ |
+   | rootfs (busybox, glibc), `cpio.gz` | `0x4100_0000` | 5,1 МБ |
+
+2. Сверка сумм, прыжок в OpenSBI (`a0 = 0`, `a1` = device tree). OpenSBI запускает ядро в S-режиме.
+3. Ядро распаковывает initramfs: ~13 с при gzip и ~44 с при xz. xz на 1,5 МБ меньше, включается
+   через `COMP=xz` в `make_linux.sh`. Консоль — `ttyLXU0`; прерывания UART идут через PLIC, таймер —
+   через SBI.
+
+Проверено на плате: вход root, `uname`, `/proc/cpuinfo` (`rv32ima_zicsr_zifencei`, `sv32`),
+свободно ~234 МБ из 250 МБ, запись 16 МБ в tmpfs и `md5sum` дают правильный результат.
+
+Сборка Linux — buildroot в WSL с внешним деревом
+[linux-on-litex-vexriscv](https://github.com/litex-hub/linux-on-litex-vexriscv) (тулчейн, ядро,
+rootfs, OpenSBI):
+
+```
+# WSL
+git clone https://github.com/buildroot/buildroot && cd buildroot
+make BR2_EXTERNAL=../linux-on-litex-vexriscv/buildroot/ litex_vexriscv_defconfig && make   # ~1 ч
+#   (последний шаг buildroot — образ SD-карты — падает без их boot.json; он не нужен)
+bash firmware_c/linux/make_linux.sh             # device tree + образы в linux_images/
+
+# Windows
+powershell -File build_lboot.ps1                # firmware/lboot.hex
+vivado -mode batch -source create_linux_project.tcl
+vivado -mode batch -source build_linux_bitstream.tcl
+python make_linux_image.py -o linux_flash.bin --entry 0x40F00000 --arg1 0x40EF0000 ^
+    linux_images/opensbi.bin@0x40F00000 linux_images/rv32.dtb@0x40EF0000 ^
+    linux_images/Image@0x40000000 linux_images/rootfs.cpio.gz@0x41000000
+powershell -File program_flash.ps1 -FlashBin linux_flash.bin -DataAddr 0x00180000 ^
+    -BitFile linux_project\linux_project.runs\impl_1\linux_top.bit -Seconds 60
+powershell -File linux_console.ps1 -Lines "root","uname -a"   # команды в консоль по UART
+```
+
+Симуляция — `sim/run_linux_sim.ps1`: `linux_soc` с моделями MIG и flash, `lboot` в BRAM.
+
+- Без параметров во flash кладётся `firmware_c/linux/smp_test.c`. Тест проверяет атомарные
+  операции, LR/SC, умножение и деление, `ecall` в M-режиме, `mtime` и DDR3. Он прошёл и в
+  симуляции, и на плате, такты совпали.
+- С `-Image` во flash кладётся настоящий OpenSBI. В симуляции он доходит до передачи управления ядру.
 
 ## Сборка и запуск
 

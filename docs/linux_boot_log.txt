@@ -1,0 +1,173 @@
+LBOOT linux_soc (VexRiscv SMP)
+DDR3 test: 0 errors - OK
+  40f00000 <- flash 00181000, 263652 bytes OK
+  40ef0000 <- flash 001c2000, 1876 bytes OK
+  40000000 <- flash 001c3000, 8899632 bytes OK
+  41000000 <- flash 00a40000, 5305240 bytes OK
+loaded 14470400 bytes in 2417 ms, jump 40f00000 a1=40ef0000
+
+OpenSBI v1.3
+   ____                    _____ ____ _____
+  / __ \                  / ____|  _ \_   _|
+ | |  | |_ __   ___ _ __ | (___ | |_) || |
+ | |  | | '_ \ / _ \ '_ \ \___ \|  _ < | |
+ | |__| | |_) |  __/ | | |____) | |_) || |_
+  \____/| .__/ \___|_| |_|_____/|____/_____|
+        | |
+        |_|
+
+Platform Name             : LiteX / VexRiscv-SMP
+Platform Features         : medeleg
+Platform HART Count       : 8
+Platform IPI Device       : aclint-mswi
+Platform Timer Device     : aclint-mtimer @ 100000000Hz
+Platform Console Device   : litex_uart
+Platform HSM Device       : ---
+Platform PMU Device       : ---
+Platform Reboot Device    : ---
+Platform Shutdown Device  : ---
+Platform Suspend Device   : ---
+Platform CPPC Device      : ---
+Firmware Base             : 0x40f00000
+Firmware Size             : 376 KB
+Firmware RW Offset        : 0x40000
+Firmware RW Size          : 120 KB
+Firmware Heap Offset      : 0x52000
+Firmware Heap Size        : 48 KB (total), 3 KB (reserved), 8 KB (used), 36 KB (free)
+Firmware Scratch Size     : 4096 B (total), 452 B (used), 3644 B (free)
+Runtime SBI Version       : 1.0
+
+Domain0 Name              : root
+Domain0 Boot HART         : 0
+Domain0 HARTs             : 0*,1*,2*,3*,4*,5*,6*,7*
+Domain0 Region00          : 0xf0018000-0xf001bfff M: (I,R,W) S/U: ()
+Domain0 Region01          : 0xf0010000-0xf0017fff M: (I,R,W) S/U: ()
+Domain0 Region02          : 0x40f40000-0x40f5ffff M: (R,W) S/U: ()
+Domain0 Region03          : 0x40f00000-0x40f3ffff M: (R,X) S/U: ()
+Domain0 Region04          : 0x00000000-0xffffffff M: (R,W,X) S/U: (R,W,X)
+Domain0 Next Address      : 0x40000000
+Domain0 Next Arg1         : 0x40ef0000
+Domain0 Next Mode         : S-mode
+Domain0 SysReset          : yes
+Domain0 SysSuspend        : yes
+
+Boot HART ID              : 0
+Boot HART Domain          : root
+Boot HART Priv Version    : unknown
+Boot HART Base ISA        : rv32ima
+Boot HART ISA Extensions  : zicntr
+Boot HART PMP Count       : 0
+Boot HART PMP Granularity : 0
+Boot HART PMP Address Bits: 0
+Boot HART MHPM Count      : 0
+Boot HART MIDELEG         : 0x00000222
+Boot HART MEDELEG         : 0x0000b101
+[    0.000000] Linux version 6.12.0 (root@build-host) (riscv32-buildroot-linux-gnu-gcc.br_real (Buildroot -g5859b78c) 14.4.0, GNU ld (GNU Binutils) 2.46.1) #1 SMP Sun Nov 29 21:31:29 CET 2026
+[    0.000000] Machine model: Arty A7-35T VexRiscv SMP linux_soc
+[    0.000000] SBI specification v1.0 detected
+[    0.000000] SBI implementation ID=0x1 Version=0x10003
+[    0.000000] SBI TIME extension detected
+[    0.000000] SBI IPI extension detected
+[    0.000000] SBI RFENCE extension detected
+[    0.000000] earlycon: liteuart0 at I/O port 0x0 (options '')
+[    0.000000] Malformed early option 'console'
+[    0.000000] earlycon: liteuart0 at MMIO 0xf0001000 (options '')
+[    0.000000] printk: legacy bootconsole [liteuart0] enabled
+[    0.000000] OF: reserved mem: 0x40f00000..0x40f3ffff (256 KiB) nomap non-reusable mmode_resv1@40f00000
+[    0.000000] OF: reserved mem: 0x40f40000..0x40f5ffff (128 KiB) nomap non-reusable mmode_resv0@40f40000
+[    0.000000] Zone ranges:
+[    0.000000]   Normal   [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000] Movable zone start for each node
+[    0.000000] Early memory node ranges
+[    0.000000]   node   0: [mem 0x0000000040000000-0x0000000040efffff]
+[    0.000000]   node   0: [mem 0x0000000040f00000-0x0000000040f5ffff]
+[    0.000000]   node   0: [mem 0x0000000040f60000-0x000000004fffffff]
+[    0.000000] Initmem setup node 0 [mem 0x0000000040000000-0x000000004fffffff]
+[    0.000000] SBI HSM extension detected
+[    0.000000] riscv: base ISA extensions aim
+[    0.000000] riscv: ELF capabilities aim
+[    0.000000] percpu: Embedded 11 pages/cpu s22924 r0 d22132 u45056
+[    0.000000] Kernel command line: console=liteuart earlycon=liteuart,0xf0001000 rootwait
+[    0.000000] Dentry cache hash table entries: 32768 (order: 5, 131072 bytes, linear)
+[    0.000000] Inode-cache hash table entries: 16384 (order: 4, 65536 bytes, linear)
+[    0.000000] Built 1 zonelists, mobility grouping on.  Total pages: 65536
+[    0.000000] mem auto-init: stack:all(zero), heap alloc:off, heap free:off
+[    0.000000] SLUB: HWalign=64, Order=0-3, MinObjects=0, CPUs=1, Nodes=1
+[    0.000000] rcu: Hierarchical RCU implementation.
+[    0.000000] rcu: 	RCU event tracing is enabled.
+[    0.000000] rcu: 	RCU restricting CPUs from NR_CPUS=32 to nr_cpu_ids=1.
+[    0.000000] rcu: RCU calculated value of scheduler-enlistment delay is 10 jiffies.
+[    0.000000] rcu: Adjusting geometry for rcu_fanout_leaf=16, nr_cpu_ids=1
+[    0.000000] NR_IRQS: 64, nr_irqs: 64, preallocated irqs: 0
+[    0.000000] riscv-intc: 32 local interrupts mapped
+[    0.000000] riscv: providing IPIs using SBI IPI extension
+[    0.000000] rcu: srcu_init: Setting srcu_struct sizes based on contention.
+[    0.000000] clocksource: riscv_clocksource: mask: 0xffffffffffffffff max_cycles: 0x171024e7e0, max_idle_ns: 440795205315 ns
+[    0.000077] sched_clock: 64 bits at 100MHz, resolution 10ns, wraps every 4398046511100ns
+[    0.011430] Calibrating delay loop (skipped), value calculated using timer frequency.. 200.00 BogoMIPS (lpj=1000000)
+[    0.022690] pid_max: default: 32768 minimum: 301
+[    0.033220] Mount-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.040471] Mountpoint-cache hash table entries: 1024 (order: 0, 4096 bytes, linear)
+[    0.157989] ASID allocator using 9 bits (512 entries)
+[    0.181083] rcu: Hierarchical SRCU implementation.
+[    0.185170] rcu: 	Max phase no-delay instances is 1000.
+[    0.228011] smp: Bringing up secondary CPUs ...
+[    0.232142] smp: Brought up 1 node, 1 CPU
+[    0.239736] Memory: 244464K/262144K available (6793K kernel code, 572K rwdata, 1045K rodata, 275K init, 242K bss, 17060K reserved, 0K cma-reserved)
+[    0.271295] devtmpfs: initialized
+[    0.357208] clocksource: jiffies: mask: 0xffffffff max_cycles: 0xffffffff, max_idle_ns: 19112604462750000 ns
+[    0.367820] futex hash table entries: 256 (order: 2, 16384 bytes, linear)
+[    0.448869] NET: Registered PF_NETLINK/PF_ROUTE protocol family
+[    0.474888] DMA: preallocated 128 KiB GFP_KERNEL pool for atomic allocations
+[    0.647945] cpu0: Ratio of byte access time to unaligned word access is 0.01, unaligned accesses are slow
+[    0.681545] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@f0c00000
+[    0.698989] platform soc: Fixed dependency cycle(s) with /soc/interrupt-controller@f0c00000
+[    0.779302] pps_core: LinuxPPS API ver. 1 registered
+[    0.784441] pps_core: Software ver. 5.3.6 - Copyright 2005-2007 Rodolfo Giometti <giometti@linux.it>
+[    0.793821] PTP clock support registered
+[    0.809138] FPGA manager framework
+[    0.850511] clocksource: Switched to clocksource riscv_clocksource
+[    0.963401] NET: Registered PF_INET protocol family
+[    0.976870] IP idents hash table entries: 4096 (order: 3, 32768 bytes, linear)
+[    1.006887] tcp_listen_portaddr_hash hash table entries: 512 (order: 0, 4096 bytes, linear)
+[    1.016599] Table-perturb hash table entries: 65536 (order: 6, 262144 bytes, linear)
+[    1.025161] TCP established hash table entries: 2048 (order: 1, 8192 bytes, linear)
+[    1.033819] TCP bind hash table entries: 2048 (order: 3, 32768 bytes, linear)
+[    1.042154] TCP: Hash tables configured (established 2048 bind 2048)
+[    1.051033] UDP hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    1.057614] UDP-Lite hash table entries: 256 (order: 1, 8192 bytes, linear)
+[    1.114853] Unpacking initramfs...
+[    1.255197] workingset: timestamp_bits=30 max_order=16 bucket_order=0
+[    1.277644] io scheduler mq-deadline registered
+[    1.282970] io scheduler kyber registered
+[    1.287193] io scheduler bfq registered
+[    1.383438] riscv-plic: interrupt-controller@f0c00000: mapped 32 interrupts with 1 handlers for 2 contexts.
+[    1.444019] f0001000.serial: ttyLXU0 at MMIO 0x0 (irq = 12, base_baud = 0) is a liteuart
+[    1.453633] printk: legacy console [liteuart0] enabled
+[    1.453633] printk: legacy console [liteuart0] enabled
+[    1.464223] printk: legacy bootconsole [liteuart0] disabled
+[    1.464223] printk: legacy bootconsole [liteuart0] disabled
+[    1.661734] PPP generic driver version 2.4.2
+[    1.708227] i2c_dev: i2c /dev entries driver
+[    1.748310] NET: Registered PF_INET6 protocol family
+[    1.901069] Segment Routing with IPv6
+[    1.907585] In-situ OAM (IOAM) with IPv6
+[    1.914287] sit: IPv6, IPv4 and MPLS over IPv4 tunneling driver
+[    1.953091] NET: Registered PF_PACKET protocol family
+[    3.616755] clk: Disabling unused clocks
+[   14.426210] Freeing initrd memory: 5180K
+[   14.445129] Freeing unused kernel image (initmem) memory: 272K
+[   14.451337] Kernel memory protection not selected by kernel config.
+[   14.457075] Run /init as init process
+mount: mounting devpts on /dev/pts failed: No such device
+Saving 256 bits of non-creditable seed for next boot
+Starting syslogd: OK
+Starting klogd: OK
+Running sysctl: OK
+Starting network: OK
+Starting crond: OK
+crond[76]: crond (busybox 1.38.0) started, log level 8
+
+
+Welcome to Buildroot
+buildroot login: 

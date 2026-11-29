@@ -7,10 +7,15 @@ if {[llength $argv] < 2} { error "usage: program_flash.tcl <bitfile> <flash_app.
 set bitfile [file normalize [lindex $argv 0]]
 set appfile [file normalize [lindex $argv 1]]
 set mcs     [file normalize "./flash.mcs"]
+# адрес данных во flash: 0x400000 (boot.c, FreeRTOS) или 0x180000 (lboot.c, Linux)
+# (не через expr: он превратил бы "0x00180000" в десятичное 1572864, а write_cfgmem
+#  читает адрес как шестнадцатеричный)
+set daddr   "0x00400000"
+if {[llength $argv] > 2} { set daddr [lindex $argv 2] }
 
 write_cfgmem -force -format mcs -size 16 -interface SPIx4 \
     -loadbit  "up 0x00000000 $bitfile" \
-    -loaddata "up 0x00400000 $appfile" \
+    -loaddata "up $daddr $appfile" \
     -file $mcs
 puts "MCS_OK: $mcs"
 

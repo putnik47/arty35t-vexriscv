@@ -8,7 +8,9 @@
 //         полубайты (старший первым) по DQ3..DQ0
 // Содержимое: mem[a] = a[7:0] ^ a[15:8] ^ 8'h5A — легко проверить в программе.
 // drv_q = 1, пока модель ведёт DQ0/DQ2/DQ3 — тестбенч ловит по нему конфликт с FPGA.
-module spi_flash_model (
+module spi_flash_model #(
+    parameter [23:0] IMG_BASE = 24'h400000   // где во flash лежит flash.hex (FLASH_IMAGE)
+) (
     input  wire       sck,
     input  wire       cs_n,
     inout  wire [3:0] dq
@@ -28,12 +30,12 @@ module spi_flash_model (
     reg [23:0] id = 24'h20BA18;
 
 `ifdef FLASH_IMAGE
-    // образ программы (flash.hex, байт на строку) с адреса 0x40_0000, как на плате
+    // образ программы (flash.hex, байт на строку) с адреса IMG_BASE, как на плате
     reg [7:0] img [0:4194303];
     integer fi;
     initial begin for (fi = 0; fi < 4194304; fi = fi + 1) img[fi] = 8'hFF; $readmemh("flash.hex", img); end
     function [7:0] mem(input [23:0] a);
-        mem = (a[23:22] == 2'b01) ? img[a[21:0]] : (a[7:0] ^ a[15:8] ^ 8'h5A);
+        mem = (a >= IMG_BASE && a - IMG_BASE < 24'h400000) ? img[a - IMG_BASE] : (a[7:0] ^ a[15:8] ^ 8'h5A);
     endfunction
 `else
     function [7:0] mem(input [23:0] a); mem = a[7:0] ^ a[15:8] ^ 8'h5A; endfunction

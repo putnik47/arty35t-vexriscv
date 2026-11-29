@@ -51,3 +51,8 @@ flash_app.bin
 sim_flash_app.bin
 flash.mcs
 flash.prm
+
+# образы Linux (make_linux.sh) и образ для flash
+linux_images/
+linux_flash.bin
+/linux_boot_log.txt
