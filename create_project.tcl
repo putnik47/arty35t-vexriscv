@@ -22,6 +22,7 @@ add_files -norecurse {
     ./src/mdio_ctrl.v
     ./src/clk_25m_gen.v
     ./src/reset_gen.v
+    ./src/qspi_ctrl.v
     ./src/vex_soc.v
     ./src/vex_top.v
 }

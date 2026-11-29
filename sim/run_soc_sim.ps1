@@ -42,12 +42,13 @@ Set-Content -Path (Join-Path $work "prog.hex") -Value ($img | ForEach-Object { "
 $names = @(
     "third_party/vexriscv/VexRiscv.v", "src/simpleuart.v", "src/ddr3_wb_bridge.v",
     "src/ddr3_arbiter.v", "src/ddr3_dma.v", "src/eth_periph.v", "src/mii_rx.v",
-    "src/mii_tx.v", "src/mdio_ctrl.v", "src/clk_25m_gen.v", "src/reset_gen.v", "src/vex_soc.v"
+    "src/mii_tx.v", "src/mdio_ctrl.v", "src/clk_25m_gen.v", "src/reset_gen.v", "src/qspi_ctrl.v", "src/vex_soc.v"
 )
 $lines = New-Object System.Collections.Generic.List[string]
 foreach ($n in $names) { $lines.Add('verilog work "' + (($root -replace '\\', '/') + '/' + $n) + '"') }
 $lines.Add('verilog work "' + ($viv -replace '\\', '/') + '/data/verilog/src/glbl.v"')
 $lines.Add('sv work "' + ($root -replace '\\', '/') + '/sim/mig_ui_model.v"')
+$lines.Add('verilog work "' + ($root -replace '\\', '/') + '/sim/spi_flash_model.v"')
 $lines.Add('sv work "' + ($root -replace '\\', '/') + '/sim/tb_soc.v"')
 $prjFile = Join-Path $work "soc_files.prj"
 [System.IO.File]::WriteAllLines($prjFile, $lines)

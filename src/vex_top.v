@@ -26,6 +26,10 @@ module vex_top #(
     output wire        eth_mdc,
     output wire        eth_mdio,
 
+    // конфигурационная Quad-SPI flash (16 МБ); SCK — выделенная ножка CCLK, см. STARTUPE2
+    output wire        qspi_cs,
+    inout  wire [3:0]  qspi_dq,
+
     inout  wire [15:0] ddr3_dq,
     inout  wire [1:0]  ddr3_dqs_n,
     inout  wire [1:0]  ddr3_dqs_p,
@@ -112,6 +116,24 @@ module vex_top #(
         .sys_rst (ddr3_sys_rst_n)
     );
 
+    // ---------------------------------------------------------------
+    // SPI flash: однобитный режим. DQ0 = MOSI, DQ1 = MISO (вход), DQ2 (WP#)
+    // и DQ3 (HOLD#) = 1. SCK выходит на ножку CCLK через STARTUPE2 (первые
+    // 3 фронта после конфигурации им «съедаются» — см. qspi_ctrl.v).
+    // ---------------------------------------------------------------
+    wire qspi_sck, qspi_mosi;
+    assign qspi_dq[0] = qspi_mosi;
+    assign qspi_dq[1] = 1'bz;
+    assign qspi_dq[2] = 1'b1;
+    assign qspi_dq[3] = 1'b1;
+
+    STARTUPE2 #(.PROG_USR("FALSE"), .SIM_CCLK_FREQ(0.0)) u_startup (
+        .CFGCLK (), .CFGMCLK (), .EOS (), .PREQ (),
+        .CLK (1'b0), .GSR (1'b0), .GTS (1'b0), .KEYCLEARB (1'b1), .PACK (1'b0),
+        .USRCCLKO (qspi_sck), .USRCCLKTS (1'b0),
+        .USRDONEO (1'b1), .USRDONETS (1'b1)
+    );
+
     vex_soc #(.FIRMWARE_FILE(FIRMWARE_FILE)) u_soc (
         .clk (CLK100MHZ), .reset (cpu_reset),
         .led (led), .uart_tx (uart_rxd_out), .uart_rx (uart_txd_in),
@@ -119,6 +141,7 @@ module vex_top #(
         .eth_rx_clk (eth_rx_clk), .eth_rx_dv (eth_rx_dv), .eth_rxd (eth_rxd),
         .eth_tx_clk (eth_tx_clk), .eth_tx_en (eth_tx_en), .eth_txd (eth_txd),
         .eth_mdc (eth_mdc), .eth_mdio (eth_mdio),
+        .qspi_sck (qspi_sck), .qspi_cs_n (qspi_cs), .qspi_mosi (qspi_mosi), .qspi_miso (qspi_dq[1]),
         .ui_clk (ui_clk), .ui_rst (ui_rst), .calib_done (calib),
         .app_addr (app_addr), .app_cmd (app_cmd), .app_en (app_en),
         .app_wdf_data (app_wdf_data), .app_wdf_end (app_wdf_end),

@@ -26,6 +26,25 @@
 #define DMA_CYC    (*(volatile uint32_t *)0x83000018)
 #define DMA_FIRST  (*(volatile uint32_t *)0x8300001C)
 
+/* SPI flash (qspi_ctrl.v): однобитный SPI, 25 МГц */
+#define QSPI_CTRL  (*(volatile uint32_t *)0x85000000)   /* [0] = 1 — CS активен */
+#define QSPI_TX    (*(volatile uint32_t *)0x85000004)   /* запись: передать байт */
+#define QSPI_RX    (*(volatile uint32_t *)0x85000008)   /* чтение: передать 0x00, вернуть принятый */
+
+static inline void    flash_cs(int on)      { QSPI_CTRL = on ? 1u : 0u; }
+static inline void    flash_tx(uint8_t b)   { QSPI_TX = b; }
+static inline uint8_t flash_rx(void)        { return (uint8_t)QSPI_RX; }
+/* обычное чтение 0x03: до 50 МГц, без тактов ожидания */
+static inline void flash_read(uint32_t addr, uint8_t *dst, uint32_t n) {
+    flash_cs(1);
+    flash_tx(0x03); flash_tx(addr >> 16); flash_tx(addr >> 8); flash_tx(addr);
+    while (n--) *dst++ = flash_rx();
+    flash_cs(0);
+}
+/* после конфигурации FPGA STARTUPE2 «съедает» первые 3 фронта SCK — прогон
+   пары байтов при неактивном CS перед первой командой */
+static inline void flash_init(void) { flash_cs(0); flash_tx(0); flash_tx(0); }
+
 /* DDR3, 256 МБ, кэшируется I$/D$ ядра */
 #define DDR3_BASE  0x10000000u
 

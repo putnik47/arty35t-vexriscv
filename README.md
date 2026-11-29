@@ -31,6 +31,7 @@ DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/
 | `0x8210_0000` | Ethernet: буферы TX/RX и управление |
 | `0x8300_0000` | DMA DDR3: `CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST` |
 | `0x8400_0000` | CLINT (раскладка SiFive): `+0x0000` msip, `+0x4000` mtimecmp, `+0xBFF8` mtime (100 МГц) |
+| `0x8500_0000` | SPI flash (`qspi_ctrl`): `+0` CTRL (CS), `+4` TX байт, `+8` RX (передать 0x00 и принять) |
 
 Бит 31 = 1 — некэшируемая зона ядра; периферия получает адрес без него, поэтому модули
 из arty35t-picorv32 работают на тех же адресах.
@@ -60,7 +61,7 @@ DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/
 | CPU: попадания в D-кэш | 6 тактов на слово |
 | CPU и DMA одновременно | CPU — 3169 пар запись+чтение (PicoRV32: 1477), DMA медленнее на 16 % |
 
-Ресурсы всего SoC: 7410 LUT (36 %), 13 BRAM-тайлов, 4 DSP; тайминги на 100 МГц, запас +1,40 нс.
+Ресурсы всего SoC: 7461 LUT (36 %), 13 BRAM-тайлов, 4 DSP; тайминги на 100 МГц, запас +1,42 нс.
 
 ## FreeRTOS
 
@@ -95,6 +96,14 @@ I-кэша); `bench` — те же такты на элемент; `big_test.c` 
 BRAM) — PASS; FreeRTOS целиком из DDR3 с кучей 256 КБ (`build_rtos.ps1 -Ld firmware_c/link_ddr.ld
 -Defines -DHEAP_KB=256`) — 254 992 байта свободно, тик и очередь как в BRAM. Загрузка идёт на скорости
 UART: 66 КБ примерно за 6 с.
+
+## SPI flash
+
+Конфигурационная flash платы (Micron, JEDEC ID `20 BA 18`, 16 МБ) доступна программе через
+`qspi_ctrl.v`: однобитный SPI mode 0, 25 МГц, SCK на выделенную ножку CCLK через `STARTUPE2`.
+Функции — в `soc.h` (`flash_init`, `flash_read`). `firmware_c/flash_info.c` (только чтение): ID,
+первые байты, поиск слова синхронизации битстрима, скорость — **2,27 МБ/с** на плате (в ~200 раз
+быстрее UART). Проверено и в симуляции с моделью flash `sim/spi_flash_model.v`.
 
 ## Сборка и запуск
 

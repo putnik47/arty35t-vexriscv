@@ -17,6 +17,7 @@
 //   0x8300_0000  DMA DDR3 (ddr3_dma): CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST
 //   0x8400_0000  CLINT (раскладка SiFive): +0x0000 msip, +0x4000 mtimecmp (64 бит),
 //                +0xBFF8 mtime (64 бит, 100 МГц) — таймер для FreeRTOS и т. п.
+//   0x8500_0000  QSPI flash (qspi_ctrl): +0 CTRL (CS), +4 TX байт, +8 RX (передать 0x00 и принять)
 //
 // Когерентность: D-кэш write-through, поэтому записи CPU видны DMA сразу
 // (DMA ждёт, пока отложенная запись моста дойдёт до арбитра — hold). После
@@ -41,6 +42,12 @@ module vex_soc #(
     output wire [3:0]  eth_txd,
     output wire        eth_mdc,
     output wire        eth_mdio,
+
+    // конфигурационная SPI flash (SCK — через STARTUPE2 в vex_top)
+    output wire        qspi_sck,
+    output wire        qspi_cs_n,
+    output wire        qspi_mosi,
+    input  wire        qspi_miso,
 
     // MIG native-интерфейс (домен ui_clk)
     input  wire          ui_clk,
@@ -257,6 +264,16 @@ module vex_soc #(
     wire eth_sel_w = io_addr[31:10] == 22'h008400;   // 0x0210_0000..0x0210_03FF
     wire dma_sel_w = io_addr[31:8]  == 24'h030000;   // 0x0300_0000..0x0300_00FF
     wire clint_sel_w = io_addr[31:16] == 16'h0400;     // 0x0400_0000..0x0400_FFFF
+    wire qspi_sel_w  = io_addr[31:16] == 16'h0500;     // 0x0500_0000..0x0500_FFFF
+
+    wire        qspi_ready;
+    wire [31:0] qspi_rdata;
+    qspi_ctrl u_qspi (
+        .clk (clk), .reset (reset),
+        .valid (io_valid && qspi_sel_w), .addr (io_addr[3:0]), .we (d_we), .wdata (d_dat_w),
+        .ready (qspi_ready), .rdata (qspi_rdata),
+        .sck (qspi_sck), .cs_n (qspi_cs_n), .mosi (qspi_mosi), .miso (qspi_miso)
+    );
 
     // CLINT: mtime считает такты CPU (100 МГц), mtimecmp при сбросе = все
     // единицы (прерывания нет, пока программа его не задаст). Прерывание
@@ -287,18 +304,19 @@ module vex_soc #(
     end
     reg  nul_ack = 1'b0;
     always @(posedge clk)
-        nul_ack <= io_valid && !loc_sel && !eth_sel_w && !dma_sel_w && !clint_sel_w && !nul_ack;
+        nul_ack <= io_valid && !loc_sel && !eth_sel_w && !dma_sel_w && !clint_sel_w && !qspi_sel_w && !nul_ack;
 
     // ---------------------------------------------------------------
     // Ответ dBus
     // ---------------------------------------------------------------
-    assign d_ack = d_ram_ack || (owner == O_D && br_ack) || loc_ack || eth_ready || dma_ready || clint_ack || nul_ack;
+    assign d_ack = d_ram_ack || (owner == O_D && br_ack) || loc_ack || eth_ready || dma_ready || clint_ack || qspi_ready || nul_ack;
     always @* begin
         if      (owner == O_D && br_ack) d_dat_r = br_dat_r;
         else if (loc_ack)                d_dat_r = loc_q;
         else if (eth_ready)              d_dat_r = eth_rdata;
         else if (dma_ready)              d_dat_r = dma_rdata;
         else if (clint_ack)              d_dat_r = clint_q;
+        else if (qspi_ready)             d_dat_r = qspi_rdata;
         else if (nul_ack)                d_dat_r = 32'h0;
         else                             d_dat_r = mem_qb;
     end
