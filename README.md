@@ -78,6 +78,24 @@ t=2000 ms cyc/tick=100000 q=200 qerr=0 eth=0/0 heap=3088 min=3088 stk(led0,prod,
 
 15 КБ кода + 10 КБ кучи, всё в BRAM.
 
+## Программы из DDR3
+
+Штатный загрузчик (в битстриме) кладёт в BRAM второй загрузчик `firmware_c/ddrload.c`; тот принимает
+по UART образ любого размера (длина, данные, контрольная сумма), пишет его в DDR3 с `0x1000_0000`,
+сверяет, сбрасывает I-кэш и прыгает туда. Код, данные, `.bss` и куча — в DDR3 (кэшируются), стек — в BRAM.
+
+```
+powershell -File build_firmware.ps1 -Src firmware_c/ddrload.c ; copy firmware_cpp.bin firmware_cddrload.bin
+powershell -File build_firmware.ps1 -Src firmware_c/big_test.c -Ld firmware_c/link_ddr.ld
+powershell -File upload_ddr.ps1 -Image firmware_c/app.bin -Seconds 12
+```
+
+На плате: `core_test` из DDR3 — 1 821 854 такта против 1 818 048 из BRAM (+0,2 %, холодные промахи
+I-кэша); `bench` — те же такты на элемент; `big_test.c` — образ 66 КБ (64 КБ констант, вдвое больше всей
+BRAM) — PASS; FreeRTOS целиком из DDR3 с кучей 256 КБ (`build_rtos.ps1 -Ld firmware_c/link_ddr.ld
+-Defines -DHEAP_KB=256`) — 254 992 байта свободно, тик и очередь как в BRAM. Загрузка идёт на скорости
+UART: 66 КБ примерно за 6 с.
+
 ## Сборка и запуск
 
 ```
@@ -93,7 +111,7 @@ PicoRV32), `eth_echo.c` (UDP echo на 192.168.1.10:50000, на плате ещ�
 
 ## Симуляция
 
-- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` (или `-NoBuild` после `build_rtos.ps1`) — весь `vex_soc` с поведенческой моделью MIG
+- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` (или `-NoBuild` после `build_rtos.ps1`, или `-NoBuild -DdrImage <bin>` для программы из DDR3) — весь `vex_soc` с поведенческой моделью MIG
   (`sim/mig_ui_model.v`) и настоящей прошивкой; результаты совпадают с платой
 
 `third_party/vexriscv/VexRiscv.v` — см. `SOURCE.md` (MIT). `src/simpleuart.v` — из

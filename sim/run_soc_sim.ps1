@@ -1,6 +1,9 @@
 ﻿# Симуляция всего vex_soc с поведенческой моделью MIG и программой из firmware_c:
 #   powershell -File sim\run_soc_sim.ps1 -Src firmware_c/ddr3_test.c
-param([string]$Src = "firmware_c/ddr3_test.c", [switch]$NoBuild)   # -NoBuild: взять готовый firmware_c/app.bin (например, от build_rtos.ps1)
+param([string]$Src = "firmware_c/ddr3_test.c", [switch]$NoBuild, [string]$DdrImage = "")
+# -NoBuild: взять готовый firmware_c/app.bin (например, от build_rtos.ps1)
+# -DdrImage <bin>: программа линкована на 0x1000_0000 (link_ddr.ld) — кладётся прямо в память
+#   модели MIG, а в BRAM только переход туда (проверка выборки команд из DDR3)
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -24,6 +27,15 @@ for ($i = 0; $i -lt $bytes.Length; $i++) {
     $w = 0x40 + [int][Math]::Floor($i / 4)
     $img[$w] = $img[$w] -bor ([uint32]$bytes[$i] -shl (8 * ($i % 4)))
 }
+if ($DdrImage) {
+    $img = New-Object 'uint32[]' 8192
+    $img[0] = 0x100002B7   # lui  t0, 0x10000
+    $img[1] = 0x00028067   # jalr zero, 0(t0)
+    $d = [System.IO.File]::ReadAllBytes((Resolve-Path $DdrImage))
+    $dw = New-Object 'uint32[]' ([Math]::Ceiling($d.Length / 4))
+    for ($i = 0; $i -lt $d.Length; $i++) { $dw[[int][Math]::Floor($i / 4)] = $dw[[int][Math]::Floor($i / 4)] -bor ([uint32]$d[$i] -shl (8 * ($i % 4))) }
+    Set-Content -Path (Join-Path $work "ddr.hex") -Value ($dw | ForEach-Object { "{0:x8}" -f $_ }) -Encoding ascii
+}
 Set-Content -Path (Join-Path $work "prog.hex") -Value ($img | ForEach-Object { "{0:x8}" -f $_ }) -Encoding ascii
 
 # список исходников — через .prj (иначе xvlog.bat получает его искажённым)
@@ -42,7 +54,8 @@ $prjFile = Join-Path $work "soc_files.prj"
 
 Push-Location $work
 try {
-    xvlog --nolog -prj soc_files.prj | Where-Object { $_ -match "ERROR" }
+    $def = if ($DdrImage) { @("-d", "DDR_IMAGE") } else { @() }
+    xvlog --nolog @def -prj soc_files.prj | Where-Object { $_ -match "ERROR" }
     if ($LASTEXITCODE -ne 0) { throw "xvlog" }
     xelab --nolog -L unisims_ver -timescale 1ps/1ps work.tb_soc work.glbl -s soc_sim | Where-Object { $_ -match "ERROR" }
     if ($LASTEXITCODE -ne 0) { throw "xelab" }

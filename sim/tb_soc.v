@@ -47,4 +47,18 @@ module tb_soc;
         #1000 $finish;
     end
     initial begin #(64'd2_000_000_000_000); $display("FATAL: timeout"); $finish; end
+
+`ifdef DDR_IMAGE
+    // программа в DDR3: кладём ddr.hex (32-битные слова с 0x1000_0000) прямо
+    // в память модели MIG, по 4 слова на 128-битный пакет; в BRAM (prog.hex)
+    // в этом режиме — только переход на 0x1000_0000
+    reg [31:0] ddr_img [0:65535];
+    integer di;
+    initial begin
+        for (di = 0; di < 65536; di = di + 1) ddr_img[di] = 32'h0;
+        $readmemh("ddr.hex", ddr_img);
+        for (di = 0; di < 65536; di = di + 4)
+            u_mig.mem[di / 4] = {ddr_img[di+3], ddr_img[di+2], ddr_img[di+1], ddr_img[di]};
+    end
+`endif
 endmodule

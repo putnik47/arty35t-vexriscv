@@ -5,7 +5,10 @@
 # битстрим. Результат — сырой firmware_c/app.bin для upload_firmware.ps1,
 # плюс firmware_c/app_bytes.hex (один байт на строку) для симуляции.
 param(
-    [string]$Src = "firmware_c/main.c"
+    [string]$Src = "firmware_c/main.c",
+    # firmware_c/link_app.ld — в BRAM с 0x100 (через штатный загрузчик);
+    # firmware_c/link_ddr.ld — в DDR3 с 0x1000_0000 (через ddrload, upload_ddr.ps1)
+    [string]$Ld = "firmware_c/link_app.ld"
 )
 
 $ErrorActionPreference = "Stop"
@@ -21,14 +24,14 @@ if ($LASTEXITCODE -ne 0) { throw "Ассемблирование crt0.s не у�
 clang @flags -c $Src -o main.o
 if ($LASTEXITCODE -ne 0) { throw "Компиляция не удалась" }
 
-riscv32-unknown-elf-ld -T firmware_c/link_app.ld -o firmware_c/app.elf crt0.o main.o
+riscv32-unknown-elf-ld --no-warn-rwx-segments -T $Ld -o firmware_c/app.elf crt0.o main.o
 if ($LASTEXITCODE -ne 0) { throw "Линковка не удалась" }
 Remove-Item crt0.o, main.o
 
 riscv32-unknown-elf-objcopy -O binary firmware_c/app.elf firmware_c/app.bin
 
 $bytes = [System.IO.File]::ReadAllBytes("firmware_c/app.bin")
-$maxBytes = 0x7700  # link_app.ld: LENGTH = 0x7700 (0x100..0x7800, выше — стек)
+$maxBytes = if ($Ld -like "*link_ddr*") { 16MB } else { 0x7700 }  # link_ddr.ld: 16 МБ; link_app.ld: 0x100..0x7800
 if ($bytes.Length -gt $maxBytes) {
     throw "Прошивка не влезает в отведённые $maxBytes байт: $($bytes.Length)"
 }

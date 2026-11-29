@@ -26,7 +26,10 @@
 /* память: куча heap_4 в .bss, всё внутри BRAM 32 КБ */
 #define configSUPPORT_DYNAMIC_ALLOCATION        1
 #define configSUPPORT_STATIC_ALLOCATION         0
-#define configTOTAL_HEAP_SIZE                   ( 10 * 1024 )
+#ifndef HEAP_KB
+#define HEAP_KB                                 10    /* BRAM; для DDR3-сборки можно -DHEAP_KB=256 */
+#endif
+#define configTOTAL_HEAP_SIZE                   ( HEAP_KB * 1024 )
 #define configISR_STACK_SIZE_WORDS              ( 256 )
 #define configAPPLICATION_ALLOCATED_HEAP        0
 
