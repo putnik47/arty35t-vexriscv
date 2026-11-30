@@ -1,77 +1,79 @@
 # arty35t-vexriscv
 
-SoC на ядре **VexRiscv** для Digilent **Arty A7-35T**, 100 МГц: 32 КБ BRAM, DDR3 256 МБ через MIG
-(кэшируется I-кэшем и D-кэшем ядра), DMA-генератор трафика, Ethernet MII, UART. Арбитр DDR3,
-DMA и Ethernet перенесены из [arty35t-picorv32](https://github.com/putnik47/arty35t-picorv32)
-без изменений; новый — мост `ddr3_wb_bridge` между Wishbone ядра и арбитром.
+**English** | [Русский](README.ru.md)
 
-Второй SoC — для **Linux**: ядро VexRiscv SMP с MMU, Linux 6.12 сам загружается из flash до консоли (раздел [Linux](#linux)).
+A **VexRiscv**-based SoC for the Digilent **Arty A7-35T** at 100 MHz: 32 KB BRAM, 256 MB DDR3 via MIG
+(cached by the core's I-cache and D-cache), a DMA traffic generator, MII Ethernet, UART. The DDR3
+arbiter, DMA and Ethernet are taken unchanged from [arty35t-picorv32](https://github.com/putnik47/arty35t-picorv32);
+the new part is the `ddr3_wb_bridge` between the core's Wishbone and the arbiter.
 
-## Схема
+A second SoC runs **Linux**: a VexRiscv SMP core with an MMU; Linux 6.12 boots by itself from flash to a shell (see [Linux](#linux)).
+
+## Block diagram
 
 ```
- CLK100MHZ (100 МГц)                                      │ ui_clk (83,33 МГц)
+ CLK100MHZ (100 MHz)                                      │ ui_clk (83.33 MHz)
                                                           │
- VexRiscv ─ iBus ─┬─ BRAM 32 КБ (порт A)                   │
+ VexRiscv ─ iBus ─┬─ BRAM 32 KB (port A)                  │
   RV32IM          └──────────┐                            │
-  I$ 4 КБ, D$ 4 КБ           ├─ ddr3_wb_bridge ───────────┼─► порт 0 ┐
-           ─ dBus ─┬─────────┘  (строка 32 Б = 2 пакета)  │          ├► ddr3_arbiter ─► MIG ─► DDR3L
-                   ├─ BRAM (порт B)                        │          │
-                   └─ IO: GPIO, UART, такты, Ethernet,     │          │
-                          ddr3_dma (регистры) ────────────┼─► порт 1 ┘
+  I$ 4 KB, D$ 4 KB           ├─ ddr3_wb_bridge ───────────┼─► port 0 ┐
+           ─ dBus ─┬─────────┘  (32 B line = 2 packets)   │          ├► ddr3_arbiter ─► MIG ─► DDR3L
+                   ├─ BRAM (port B)                       │          │
+                   └─ IO: GPIO, UART, cycles, Ethernet,   │          │
+                          ddr3_dma (registers) ───────────┼─► port 1 ┘
 ```
 
-## Карта адресов
+## Memory map
 
-| Адрес | Что |
+| Address | What |
 |---|---|
-| `0x0000_0000` | BRAM 32 КБ: `0x0000` загрузчик, `0x0100–0x77FF` программа, `0x7800–0x7FFF` стек |
-| `0x1000_0000` | DDR3 256 МБ, **кэшируемая** |
-| `0x8200_0000` | GPIO → светодиоды |
-| `0x8200_0004/08` | UART: делитель / данные (115200) |
-| `0x8200_000C` | счётчик тактов (CSR `cycle` в этом варианте ядра читается как 0) |
-| `0x8210_0000` | Ethernet: буферы TX/RX и управление |
-| `0x8300_0000` | DMA DDR3: `CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST` |
-| `0x8400_0000` | CLINT (раскладка SiFive): `+0x0000` msip, `+0x4000` mtimecmp, `+0xBFF8` mtime (100 МГц) |
-| `0x8500_0000` | SPI flash (`qspi_ctrl`): `+0` CTRL (CS), `+4` TX байт, `+8` RX (передать 0x00 и принять), `+C` QUAD (такты ожидания / 4 байта по 4 линиям) |
+| `0x0000_0000` | BRAM 32 KB: `0x0000` boot loader, `0x0100–0x77FF` program, `0x7800–0x7FFF` stack |
+| `0x1000_0000` | DDR3 256 MB, **cached** |
+| `0x8200_0000` | GPIO → LEDs |
+| `0x8200_0004/08` | UART: divider / data (115200) |
+| `0x8200_000C` | cycle counter (the `cycle` CSR reads as 0 in this core variant) |
+| `0x8210_0000` | Ethernet: TX/RX buffers and control |
+| `0x8300_0000` | DDR3 DMA: `CTRL ADDR LEN SEED MAXOUT ERRORS CYCLES FIRST` |
+| `0x8400_0000` | CLINT (SiFive layout): `+0x0000` msip, `+0x4000` mtimecmp, `+0xBFF8` mtime (100 MHz) |
+| `0x8500_0000` | SPI flash (`qspi_ctrl`): `+0` CTRL (CS), `+4` TX byte, `+8` RX (send 0x00 and receive), `+C` QUAD (dummy clocks / 4 bytes over 4 lines) |
 
-Бит 31 = 1 — некэшируемая зона ядра; периферия получает адрес без него, поэтому модули
-из arty35t-picorv32 работают на тех же адресах.
+Bit 31 = 1 is the core's uncached region; peripherals see the address without it, so the modules
+from arty35t-picorv32 work at their original addresses.
 
-**Когерентность.** D-кэш write-through: записи CPU в DDR3 видны DMA сразу (DMA не стартует, пока
-отложенная запись моста не дошла до арбитра). После того как DMA записал в DDR3, программа
-сбрасывает D-кэш: `dcache_flush()` в `soc.h` (`.word 0x500F`, как в LiteX). Проверено на плате:
-без сброса CPU видит старое значение, после сброса — новое.
+**Coherency.** The D-cache is write-through: CPU writes to DDR3 are visible to DMA immediately (DMA does
+not start until the bridge's posted write has reached the arbiter). After DMA has written to DDR3, the
+program flushes the D-cache: `dcache_flush()` in `soc.h` (`.word 0x500F`, as in LiteX). Verified on the
+board: without the flush the CPU sees the stale value, after the flush the new one.
 
-## Сравнение с PicoRV32 на плате (такты на элемент, один и тот же `bench.c`, BRAM)
+## Comparison with PicoRV32 on the board (cycles per element, same `bench.c`, BRAM)
 
-| | PicoRV32 (FAST_MUL/DIV/BARREL, BRAM без ожидания) | VexRiscv | ускорение |
+| | PicoRV32 (FAST_MUL/DIV/BARREL, zero-wait BRAM) | VexRiscv | speedup |
 |---|---|---|---|
-| чтение памяти | 21 | 10 | 2,1× |
-| чтение со сверкой | 42 | 15 | 2,8× |
-| копирование | 21 | 10 | 2,1× |
-| CRC32 побитовый, на байт | 204 | 91 | 2,2× |
-| LCG (умножение), на шаг | 32 | 18 | 1,8× |
-| `core_test` целиком | 4 126 566 | 1 818 048 | 2,3× |
+| memory read | 21 | 10 | 2.1× |
+| read with compare | 42 | 15 | 2.8× |
+| copy | 21 | 10 | 2.1× |
+| bitwise CRC32, per byte | 204 | 91 | 2.2× |
+| LCG (multiply), per step | 32 | 18 | 1.8× |
+| whole `core_test` | 4,126,566 | 1,818,048 | 2.3× |
 
-## DDR3 на плате (`firmware_c/ddr3_test.c`, 1 МБ)
+## DDR3 on the board (`firmware_c/ddr3_test.c`, 1 MB)
 
 | | |
 |---|---|
-| DMA запись / чтение (32 в полёте) | 73 474 / 68 276 тактов ui_clk ≈ 1190 / 1280 МБ/с |
-| CPU: чтение DDR3 подряд через кэш | 13 тактов на слово (промах — строка 32 Б) |
-| CPU: попадания в D-кэш | 6 тактов на слово |
-| CPU и DMA одновременно | CPU — 3169 пар запись+чтение (PicoRV32: 1477), DMA медленнее на 16 % |
+| DMA write / read (32 in flight) | 73,474 / 68,276 ui_clk cycles ≈ 1190 / 1280 MB/s |
+| CPU: sequential DDR3 read through the cache | 13 cycles per word (a miss fetches a 32 B line) |
+| CPU: D-cache hits | 6 cycles per word |
+| CPU and DMA at the same time | CPU — 3169 write+read pairs (PicoRV32: 1477), DMA 16 % slower |
 
-Ресурсы всего SoC: 7461 LUT (36 %), 13 BRAM-тайлов, 4 DSP; тайминги на 100 МГц, запас +1,42 нс.
+Whole-SoC resources: 7461 LUT (36 %), 13 BRAM tiles, 4 DSP; timing met at 100 MHz with +1.42 ns slack.
 
 ## FreeRTOS
 
-FreeRTOS-Kernel V11.1.0 (`third_party/freertos`, порт GCC/RISC-V с CLINT; единственное изменение —
-`mhartid` = 0, см. `SOURCE.md`). Тик 1 мс от CLINT. Демо `firmware_c/rtos/rtos_demo.c`: три светодиода
-(две задачи и программный таймер), очередь производитель → потребитель, UDP echo в отдельной задаче,
-статистика в UART под мьютексом. Сборка: `powershell -File build_rtos.ps1`, затем `reset_and_upload.ps1
--BinPath firmware_c/app.bin`. На плате:
+FreeRTOS-Kernel V11.1.0 (`third_party/freertos`, GCC/RISC-V port with CLINT; the only change is
+`mhartid` = 0, see `SOURCE.md`). 1 ms tick from the CLINT. Demo `firmware_c/rtos/rtos_demo.c`: three LEDs
+(two tasks and a software timer), a producer → consumer queue, UDP echo in its own task,
+statistics on the UART under a mutex. Build: `powershell -File build_rtos.ps1`, then `reset_and_upload.ps1
+-BinPath firmware_c/app.bin`. On the board:
 
 ```
 FreeRTOS V11.1.0 on VexRiscv, tick 1 ms
@@ -79,136 +81,136 @@ t=1000 ms cyc/tick=99995 q=100 qerr=0 eth=0/0 heap=3088 min=3088 stk(led0,prod,c
 t=2000 ms cyc/tick=100000 q=200 qerr=0 eth=0/0 heap=3088 min=3088 stk(led0,prod,cons,eth,stats)=113,113,105,109,257
 ```
 
-15 КБ кода + 10 КБ кучи, всё в BRAM.
+15 KB of code + 10 KB of heap, all in BRAM.
 
-## Программы из DDR3
+## Programs in DDR3
 
-Штатный загрузчик (в битстриме) кладёт в BRAM второй загрузчик `firmware_c/ddrload.c`; тот принимает
-по UART образ любого размера (длина, данные, контрольная сумма), пишет его в DDR3 с `0x1000_0000`,
-сверяет, сбрасывает I-кэш и прыгает туда. Код, данные, `.bss` и куча — в DDR3 (кэшируются), стек — в BRAM.
+The standard boot loader (in the bitstream) loads a second-stage loader, `firmware_c/ddrload.c`, into BRAM; it
+receives an image of any size over UART (length, data, checksum), writes it to DDR3 at `0x1000_0000`,
+verifies it, flushes the I-cache and jumps there. Code, data, `.bss` and heap live in DDR3 (cached), the stack in BRAM.
 
 ```
-powershell -File build_firmware.ps1 -Src firmware_c/ddrload.c ; copy firmware_cpp.bin firmware_cddrload.bin
+powershell -File build_firmware.ps1 -Src firmware_c/ddrload.c ; copy firmware_cpp.bin firmware_cddrload.bin
 powershell -File build_firmware.ps1 -Src firmware_c/big_test.c -Ld firmware_c/link_ddr.ld
 powershell -File upload_ddr.ps1 -Image firmware_c/app.bin -Seconds 12
 ```
 
-На плате: `core_test` из DDR3 — 1 821 854 такта против 1 818 048 из BRAM (+0,2 %, холодные промахи
-I-кэша); `bench` — те же такты на элемент; `big_test.c` — образ 66 КБ (64 КБ констант, вдвое больше всей
-BRAM) — PASS; FreeRTOS целиком из DDR3 с кучей 256 КБ (`build_rtos.ps1 -Ld firmware_c/link_ddr.ld
--Defines -DHEAP_KB=256`) — 254 992 байта свободно, тик и очередь как в BRAM. Загрузка идёт на скорости
-UART: 66 КБ примерно за 6 с.
+On the board: `core_test` from DDR3 — 1,821,854 cycles vs 1,818,048 from BRAM (+0.2 %, cold I-cache
+misses); `bench` — the same cycles per element; `big_test.c` — a 66 KB image (64 KB of constants, twice the
+whole BRAM) — PASS; all of FreeRTOS from DDR3 with a 256 KB heap (`build_rtos.ps1 -Ld firmware_c/link_ddr.ld
+-Defines -DHEAP_KB=256`) — 254,992 bytes free, tick and queue the same as in BRAM. Upload runs at UART
+speed: 66 KB in about 6 s.
 
 ## SPI flash
 
-Конфигурационная flash платы (Micron, JEDEC ID `20 BA 18`, 16 МБ) доступна программе через
-`qspi_ctrl.v`: SPI mode 0, 25 МГц, SCK на выделенную ножку CCLK через `STARTUPE2`. Команда и адрес
-идут по одной линии, данные можно принимать и по четырём — команда `0x6B` (Quad Output Fast Read):
-регистр `+0xC` по записи даёт 8 тактов ожидания и отпускает все DQ (до спада SCK, после которого
-flash начинает выдавать данные), по чтению принимает 4 байта за 8 тактов SCK. Снятие CS возвращает
-линии FPGA через 3 такта (flash к тому времени отпускает их сама). Функции — в `soc.h`
-(`flash_init`, `flash_read` — однобитное `0x03`, `flash_read_q` — четырёхбитное `0x6B`).
+The board's configuration flash (Micron, JEDEC ID `20 BA 18`, 16 MB) is accessible to programs through
+`qspi_ctrl.v`: SPI mode 0, 25 MHz, SCK on the dedicated CCLK pin via `STARTUPE2`. Command and address
+go over one line; data can also be received over four — command `0x6B` (Quad Output Fast Read):
+a write to register `+0xC` produces 8 dummy clocks and releases all DQ lines (before the SCK falling edge after which
+the flash starts driving data); a read receives 4 bytes in 8 SCK clocks. Deasserting CS returns the
+lines to the FPGA 3 clocks later (by then the flash has released them itself). The functions are in `soc.h`
+(`flash_init`, `flash_read` — single-bit `0x03`, `flash_read_q` — quad `0x6B`).
 
-`firmware_c/flash_info.c` (только чтение): ID, первые байты, поиск слова синхронизации битстрима,
-сверка четырёхбитного чтения с однобитным и скорость. На плате:
+`firmware_c/flash_info.c` (read-only): ID, first bytes, search for the bitstream sync word,
+comparison of quad and single-bit reads, and speed. On the board:
 
-| Чтение 64 КБ | Тактов CPU | Скорость |
+| Reading 64 KB | CPU cycles | Speed |
 |---|---|---|
-| `0x03`, 1 линия, побайтно | 2 818 216 | 2,27 МБ/с |
-| `0x6B`, 4 линии, со счётом суммы байтов | 940 040 | 6,8 МБ/с |
-| `0x6B`, 4 линии, только чтение в память | 691 009 | **9,3 МБ/с** (74 % от предела 12,5 МБ/с) |
+| `0x03`, 1 line, byte by byte | 2,818,216 | 2.27 MB/s |
+| `0x6B`, 4 lines, with a byte checksum | 940,040 | 6.8 MB/s |
+| `0x6B`, 4 lines, read to memory only | 691,009 | **9.3 MB/s** (74 % of the 12.5 MB/s limit) |
 
-Четырёхбитное чтение совпало с однобитным (`QCMP 0`). Симуляция (`sim/spi_flash_model.v` теперь
-умеет `0x6B` и ловит одновременное ведение DQ моделью и FPGA) дала те же такты.
+The quad read matched the single-bit read (`QCMP 0`). Simulation (`sim/spi_flash_model.v` now
+supports `0x6B` and catches the model and the FPGA driving DQ at the same time) gave the same cycle counts.
 
-## Автономная загрузка из flash
+## Standalone boot from flash
 
-Загрузчик `boot.c` (до 1 КБ, `0x0000–0x03FF`, сейчас 833 байта) после сброса ~3 с печатает `BOOT` и ждёт программу по UART; если
-не дождался — читает с `0x40_0000` flash заголовок (`VEXB`, адрес загрузки, длина, сумма), копирует программу
-(четырёхбитным чтением, ~9 МБ/с) в BRAM (`0x400`) или DDR3 (`0x1000_0000`), сверяет сумму и запускает. Битстрим во flash — с адреса 0,
-сжатый (1,09 МБ), читается в режиме SPI ×4 на 33 МГц. Перемычка JP1 на плате должна быть установлена.
+The boot loader `boot.c` (up to 1 KB, `0x0000–0x03FF`, currently 833 bytes) prints `BOOT` for ~3 s after reset and waits for a program over UART; if
+none arrives, it reads a header from flash at `0x40_0000` (`VEXB`, load address, length, checksum), copies the program
+(using quad reads, ~9 MB/s) to BRAM (`0x400`) or DDR3 (`0x1000_0000`), verifies the checksum and starts it. The bitstream in flash is at address 0,
+compressed (1.09 MB), loaded in SPI ×4 mode at 33 MHz. Jumper JP1 on the board must be installed.
 
 ```
-powershell -File program_flash.ps1 -Bin firmware_c/rtos_ddr.bin -LoadAddr 0x10000000   # стирает прежнее содержимое flash
+powershell -File program_flash.ps1 -Bin firmware_c/rtos_ddr.bin -LoadAddr 0x10000000   # erases the previous flash contents
 ```
 
-`program_flash.ps1` упаковывает программу (`make_flash_image.ps1`), пишет flash через Vivado
-(`program_flash.tcl`: `write_cfgmem` + `program_hw_cfgmem`, проверка записи) и перезагружает FPGA из flash.
-На плате: после перезагрузки из flash FreeRTOS из DDR3 стартует сам. Программы в BRAM теперь
-начинаются с `0x400`; `reset_and_upload.ps1` и `upload_ddr.ps1` прошивают FPGA в фоне и отправляют
-программу по первому `BOOT` (`lib_board.ps1`).
+`program_flash.ps1` packs the program (`make_flash_image.ps1`), writes the flash through Vivado
+(`program_flash.tcl`: `write_cfgmem` + `program_hw_cfgmem`, with write verification) and reboots the FPGA from flash.
+On the board: after rebooting from flash, FreeRTOS from DDR3 starts by itself. Programs in BRAM now
+start at `0x400`; `reset_and_upload.ps1` and `upload_ddr.ps1` program the FPGA in the background and send the
+program on the first `BOOT` (`lib_board.ps1`).
 
 ## Linux
 
-Отдельный SoC `linux_top` / `linux_soc` (проект `linux_project`). Linux 6.12 загружается на плате из
-flash сам, после включения питания, до приглашения `buildroot login:` за ~20 с. Полный лог —
+A separate SoC, `linux_top` / `linux_soc` (project `linux_project`). Linux 6.12 boots on the board from
+flash by itself after power-on, reaching the `buildroot login:` prompt in ~20 s. The full log is in
 `docs/linux_boot_log.txt`.
 
-Чем он отличается от SoC для FreeRTOS:
+How it differs from the FreeRTOS SoC:
 
 | | FreeRTOS (`vex_soc`) | Linux (`linux_soc`) |
 |---|---|---|
-| Ядро | VexRiscv standard: RV32IM, только M-режим | VexRiscv SMP из LiteX (`third_party/vexriscv_smp`): RV32IMA, MMU Sv32, режимы M/S/U |
-| Кэши | I$/D$ по 4 КБ, строка 32 Б | I$/D$ по 4 КБ, строка 64 Б |
-| Шина | iBus + dBus, IO — бит 31 | одна Wishbone (peripheral) на всё, карта адресов как в LiteX |
-| Таймер, прерывания | свой CLINT `0x8400_0000` | CLINT `0xF001_0000` и PLIC `0xF0C0_0000` внутри кластера |
-| UART | simpleuart `0x8200_0000` | `src/linux/liteuart.v` — регистры LiteUART `0xF000_1000` (их понимают OpenSBI и драйвер `liteuart`), FIFO 16 байт, IRQ → PLIC |
-| DDR3 | `0x1000_0000`, мост с PKTS = 2 | `0x4000_0000`, тот же мост с PKTS = 4, тот же арбитр и MIG |
-| Прочее | Ethernet, DMA | QSPI `0xF000_3000`, светодиоды `0xF000_2000`; Ethernet и DMA пока не подключены |
+| Core | VexRiscv standard: RV32IM, M-mode only | VexRiscv SMP from LiteX (`third_party/vexriscv_smp`): RV32IMA, Sv32 MMU, M/S/U modes |
+| Caches | 4 KB I$/D$, 32 B lines | 4 KB I$/D$, 64 B lines |
+| Bus | iBus + dBus, IO at bit 31 | a single (peripheral) Wishbone for everything, LiteX memory map |
+| Timer, interrupts | own CLINT at `0x8400_0000` | CLINT `0xF001_0000` and PLIC `0xF0C0_0000` inside the cluster |
+| UART | simpleuart `0x8200_0000` | `src/linux/liteuart.v` — LiteUART registers at `0xF000_1000` (understood by OpenSBI and the `liteuart` driver), 16-byte FIFOs, IRQ → PLIC |
+| DDR3 | `0x1000_0000`, bridge with PKTS = 2 | `0x4000_0000`, the same bridge with PKTS = 4, the same arbiter and MIG |
+| Other | Ethernet, DMA | QSPI `0xF000_3000`, LEDs `0xF000_2000`; Ethernet and DMA not connected yet |
 
-Ресурсы: 7963 LUT (38 %), 100 МГц, WNS +0,906 нс.
+Resources: 7963 LUT (38 %), 100 MHz, WNS +0.906 ns.
 
-Запуск:
+Boot sequence:
 
-1. Загрузчик `firmware_c/linux/lboot.c` в BRAM проверяет 64 КБ DDR3 и читает из flash по 4 линиям
-   таблицу `LNXB` с `0x18_0000` (сразу после битстрима). 14,5 МБ образов попадают в DDR3 за 2,4 с:
+1. The boot loader `firmware_c/linux/lboot.c` in BRAM tests 64 KB of DDR3 and reads the `LNXB` table
+   from flash at `0x18_0000` (right after the bitstream) over 4 lines. 14.5 MB of images reach DDR3 in 2.4 s:
 
-   | Образ | Адрес в DDR3 | Размер |
+   | Image | DDR3 address | Size |
    |---|---|---|
-   | OpenSBI 1.3 (`fw_jump`, платформа `litex/vexriscv`) | `0x40F0_0000` | 258 КБ |
-   | device tree `firmware_c/linux/arty35t_linux.dts` | `0x40EF_0000` | 2 КБ |
-   | ядро Linux 6.12 (`Image`) | `0x4000_0000` | 8,5 МБ |
-   | rootfs (busybox, glibc), `cpio.gz` | `0x4100_0000` | 5,1 МБ |
+   | OpenSBI 1.3 (`fw_jump`, platform `litex/vexriscv`) | `0x40F0_0000` | 258 KB |
+   | device tree `firmware_c/linux/arty35t_linux.dts` | `0x40EF_0000` | 2 KB |
+   | Linux 6.12 kernel (`Image`) | `0x4000_0000` | 8.5 MB |
+   | rootfs (busybox, glibc), `cpio.gz` | `0x4100_0000` | 5.1 MB |
 
-2. Сверка сумм, прыжок в OpenSBI (`a0 = 0`, `a1` = device tree). OpenSBI запускает ядро в S-режиме.
-3. Ядро распаковывает initramfs: ~13 с при gzip и ~44 с при xz. xz на 1,5 МБ меньше, включается
-   через `COMP=xz` в `make_linux.sh`. Консоль — `ttyLXU0`; прерывания UART идут через PLIC, таймер —
-   через SBI.
+2. Checksums are verified, then a jump to OpenSBI (`a0 = 0`, `a1` = device tree). OpenSBI starts the kernel in S-mode.
+3. The kernel unpacks the initramfs: ~13 s with gzip and ~44 s with xz. xz is 1.5 MB smaller and is enabled
+   with `COMP=xz` in `make_linux.sh`. The console is `ttyLXU0`; UART interrupts go through the PLIC, the timer
+   through SBI.
 
-Проверено на плате: вход root, `uname`, `/proc/cpuinfo` (`rv32ima_zicsr_zifencei`, `sv32`),
-свободно ~234 МБ из 250 МБ, запись 16 МБ в tmpfs и `md5sum` дают правильный результат.
+Verified on the board: root login, `uname`, `/proc/cpuinfo` (`rv32ima_zicsr_zifencei`, `sv32`),
+~234 MB free out of 250 MB, writing 16 MB to tmpfs and `md5sum` give the correct result.
 
-### Консоль
+### Console
 
-Shell доступен через UART того же USB-кабеля, через который идёт прошивка (FTDI: JTAG и
-последовательный порт). Порт — тот COM-порт платы, у которого больший номер (у автора COM4).
+The shell is available over the UART on the same USB cable used for programming (FTDI: JTAG and
+serial port). The port is the board's COM port with the higher number (COM4 on the author's machine).
 
 ```
 putty -serial COM4 -sercfg 115200,8,n,1,N
 ```
 
-Для PuTTY без командной строки: Connection type — Serial, скорость 115200, Connection → Serial →
-Flow control: None. После Open нажмите Enter: появится `buildroot login:`. Вход — `root`, без пароля.
+For PuTTY without the command line: Connection type — Serial, speed 115200, Connection → Serial →
+Flow control: None. After Open, press Enter: `buildroot login:` appears. Log in as `root`, no password.
 
-- Корневая файловая система — initramfs в RAM: около 120 МБ доступно для записи, после
-  перезагрузки всё изменённое пропадает. Постоянного хранилища и сети пока нет.
-- Приёмный FIFO LiteUART — 16 байт: печатать руками можно, но длинный вставленный текст теряет
-  символы. Скрипт `linux_console.ps1` поэтому шлёт по символу с паузой.
-- В rootfs — busybox (около 300 команд: `vi`, `awk`, `sed`, `top`, `crontab` и др.), Python, Perl,
-  SSH и компилятора нет. Программы на C собираются в WSL тулчейном buildroot
+- The root filesystem is an initramfs in RAM: about 120 MB is writable; everything changed is lost
+  on reboot. There is no persistent storage or network yet.
+- The LiteUART receive FIFO is 16 bytes: typing by hand is fine, but long pasted text loses
+  characters. That is why `linux_console.ps1` sends one character at a time with a pause.
+- The rootfs has busybox (about 300 commands: `vi`, `awk`, `sed`, `top`, `crontab`, etc.); there is no Python, Perl,
+  SSH or compiler. C programs are built in WSL with the buildroot toolchain
   (`riscv32-buildroot-linux-gnu-gcc`).
-- COM-порт открывается только одной программой: перед запуском скриптов закройте PuTTY.
+- A COM port can be opened by only one program at a time: close PuTTY before running the scripts.
 
-Сборка Linux — buildroot в WSL с внешним деревом
-[linux-on-litex-vexriscv](https://github.com/litex-hub/linux-on-litex-vexriscv) (тулчейн, ядро,
+Linux is built with buildroot in WSL using the external tree
+[linux-on-litex-vexriscv](https://github.com/litex-hub/linux-on-litex-vexriscv) (toolchain, kernel,
 rootfs, OpenSBI):
 
 ```
 # WSL
 git clone https://github.com/buildroot/buildroot && cd buildroot
-make BR2_EXTERNAL=../linux-on-litex-vexriscv/buildroot/ litex_vexriscv_defconfig && make   # ~1 ч
-#   (последний шаг buildroot — образ SD-карты — падает без их boot.json; он не нужен)
-bash firmware_c/linux/make_linux.sh             # device tree + образы в linux_images/
+make BR2_EXTERNAL=../linux-on-litex-vexriscv/buildroot/ litex_vexriscv_defconfig && make   # ~1 h
+#   (buildroot's last step — the SD card image — fails without their boot.json; it is not needed)
+bash firmware_c/linux/make_linux.sh             # device tree + images in linux_images/
 
 # Windows
 powershell -File build_lboot.ps1                # firmware/lboot.hex
@@ -219,33 +221,33 @@ python make_linux_image.py -o linux_flash.bin --entry 0x40F00000 --arg1 0x40EF00
     linux_images/Image@0x40000000 linux_images/rootfs.cpio.gz@0x41000000
 powershell -File program_flash.ps1 -FlashBin linux_flash.bin -DataAddr 0x00180000 ^
     -BitFile linux_project\linux_project.runs\impl_1\linux_top.bit -Seconds 60
-powershell -File linux_console.ps1 -Lines "root","uname -a"   # команды в консоль по UART
+powershell -File linux_console.ps1 -Lines "root","uname -a"   # commands to the console over UART
 ```
 
-Симуляция — `sim/run_linux_sim.ps1`: `linux_soc` с моделями MIG и flash, `lboot` в BRAM.
+Simulation — `sim/run_linux_sim.ps1`: `linux_soc` with MIG and flash models, `lboot` in BRAM.
 
-- Без параметров во flash кладётся `firmware_c/linux/smp_test.c`. Тест проверяет атомарные
-  операции, LR/SC, умножение и деление, `ecall` в M-режиме, `mtime` и DDR3. Он прошёл и в
-  симуляции, и на плате, такты совпали.
-- С `-Image` во flash кладётся настоящий OpenSBI. В симуляции он доходит до передачи управления ядру.
+- Without parameters, `firmware_c/linux/smp_test.c` is placed in flash. The test checks atomic
+  operations, LR/SC, multiply and divide, `ecall` in M-mode, `mtime` and DDR3. It passed both in
+  simulation and on the board, with matching cycle counts.
+- With `-Image`, the real OpenSBI is placed in flash. In simulation it gets as far as handing control to the kernel.
 
-## Сборка и запуск
+## Build and run
 
 ```
-vivado -mode batch -source create_project.tcl    # проект + генерация MIG (ip/mig.prj)
-powershell -File build_boot.ps1                  # загрузчик -> firmware/firmware.hex
+vivado -mode batch -source create_project.tcl    # project + MIG generation (ip/mig.prj)
+powershell -File build_boot.ps1                  # boot loader -> firmware/firmware.hex
 vivado -mode batch -source build_bitstream.tcl
 powershell -File build_firmware.ps1 -Src firmware_c/ddr3_test.c
-powershell -File reset_and_upload.ps1            # прошить FPGA и залить программу по UART
+powershell -File reset_and_upload.ps1            # program the FPGA and upload the program over UART
 ```
 
-Программы: `ddr3_test.c`, `core_test.c` (самопроверка ядра), `bench.c` (тот же код, что на
-PicoRV32), `eth_echo.c` (UDP echo на 192.168.1.10:50000, на плате ещё не проверен).
+Programs: `ddr3_test.c`, `core_test.c` (core self-test), `bench.c` (the same code as on
+PicoRV32), `eth_echo.c` (UDP echo at 192.168.1.10:50000, not yet tested on the board).
 
-## Симуляция
+## Simulation
 
-- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` (или `-NoBuild` после `build_rtos.ps1`, или `-NoBuild -DdrImage <bin>` для программы из DDR3) — весь `vex_soc` с поведенческой моделью MIG
-  (`sim/mig_ui_model.v`) и настоящей прошивкой; результаты совпадают с платой
+- `sim/run_soc_sim.ps1 -Src firmware_c/ddr3_test.c` (or `-NoBuild` after `build_rtos.ps1`, or `-NoBuild -DdrImage <bin>` for a program in DDR3) — the whole `vex_soc` with a behavioural MIG model
+  (`sim/mig_ui_model.v`) and real firmware; results match the board
 
-`third_party/vexriscv/VexRiscv.v` — см. `SOURCE.md` (MIT). `src/simpleuart.v` — из
+`third_party/vexriscv/VexRiscv.v` — see `SOURCE.md` (MIT). `src/simpleuart.v` is from
 [YosysHQ/picorv32](https://github.com/YosysHQ/picorv32) (ISC).
