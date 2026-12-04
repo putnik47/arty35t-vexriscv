@@ -173,12 +173,15 @@ Boot sequence:
    | rootfs (busybox, glibc), `cpio.gz` | `0x4100_0000` | 5.1 MB |
 
 2. Checksums are verified, then a jump to OpenSBI (`a0 = 0`, `a1` = device tree). OpenSBI starts the kernel in S-mode.
-3. The kernel unpacks the initramfs: ~13 s with gzip and ~44 s with xz. xz is 1.5 MB smaller and is enabled
-   with `COMP=xz` in `make_linux.sh`. The console is `ttyLXU0`; UART interrupts go through the PLIC, the timer
+3. The kernel unpacks the initramfs: ~13 s with gzip (xz took ~44 s and was dropped). The console is `ttyLXU0`; UART interrupts go through the PLIC, the timer
    through SBI.
 
 Verified on the board: root login, `uname`, `/proc/cpuinfo` (`rv32ima_zicsr_zifencei`, `sv32`),
 ~234 MB free out of 250 MB, writing 16 MB to tmpfs and `md5sum` give the correct result.
+
+**Smaller kernel (built, not yet booted on the board).** `firmware_c/linux/linux_trim.config` is a config fragment
+that removes drivers this SoC has no hardware for: `Image` shrinks from 8.9 MB to 4.4 MB. To use it, point
+`BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES` in buildroot's `.config` at the file and run `make linux-reconfigure`.
 
 ### Console
 

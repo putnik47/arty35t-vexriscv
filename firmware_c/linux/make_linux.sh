@@ -13,17 +13,18 @@ OUT=$REPO/linux_images
 mkdir -p "$OUT"
 cp "$BR/fw_jump.bin" "$OUT/opensbi.bin"
 cp "$BR/Image" "$OUT/Image"
-# rootfs: gzip (по умолчанию) или COMP=xz. xz на ~1,5 МБ меньше, но ядро на
-# 100 МГц распаковывает его ~44 с против нескольких секунд у gzip; gzip с
-# ядром и OpenSBI занимает 14,5 МБ — влезает во flash после битстрима.
+# rootfs: gzip (по умолчанию) или COMP=none — cpio без сжатия. Ядро на 100 МГц
+# распаковывает gzip ~13 с; несжатый cpio почти не требует распаковки, но с
+# нынешним rootfs (11,4 МБ) во flash не помещается. Урезанное ядро (linux_trim.config) понимает только gzip.
 COMP=${COMP:-gz}
-rm -f "$OUT"/rootfs.cpio.gz "$OUT"/rootfs.cpio.xz
-if [ "$COMP" = xz ]; then
-    xz -9e --check=crc32 -c "$BR/rootfs.cpio" > "$OUT/rootfs.cpio.xz"   # декодер ядра: только crc32/none
+rm -f "$OUT"/rootfs.cpio.gz "$OUT"/rootfs.cpio.xz "$OUT"/rootfs.cpio
+if [ "$COMP" = none ]; then
+    cp "$BR/rootfs.cpio" "$OUT/rootfs.cpio"
+    RFS="$OUT/rootfs.cpio"
 else
     gzip -9 -n -c "$BR/rootfs.cpio" > "$OUT/rootfs.cpio.gz"
+    RFS="$OUT/rootfs.cpio.gz"
 fi
-RFS="$OUT/rootfs.cpio.$COMP"
 SIZE=$(stat -c %s "$RFS")
 END=$(printf "0x%x" $((0x41000000 + SIZE)))
 sed "s/linux,initrd-end = <0x41000000>;/linux,initrd-end = <$END>;/" "$HERE/arty35t_linux.dts" > "$OUT/rv32.dts"
